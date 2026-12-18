@@ -54,7 +54,8 @@ test('only CLI task next, task show and role next inline fitting acceptance', as
         nextTask(filters) {
           calls.next += 1;
           assert.equal(filters.actor.sessionUuid, ACTOR.sessionUuid);
-          return structuredClone(task);
+          assert.equal(filters.personal, true);
+          return { task: structuredClone(task), selection: { action: 'claim', basis: 'queue' } };
         },
         getTask(id) {
           calls.show += 1;
@@ -108,6 +109,7 @@ test('only CLI task next, task show and role next inline fitting acceptance', as
       assert.equal(card.requestId, 'original-request');
       assert.equal(card.eventSeq, 17);
     }
+    if (args[0] === 'task' && args[1] === 'next') assert.equal(card.selection.action, 'claim');
     if (args[0] === 'role') {
       assert.equal(card.task.selectionReason.action, 'claim');
       assert.equal(card.task.selectionReason.roleId, task.role);

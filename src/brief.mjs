@@ -1,6 +1,7 @@
+import { nextUpdate } from './next-update.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { assignmentLimitAdvice, pageTask, pending, runAdvice, runInfo, terminal, uuid } from './inspection.mjs';
-import { assertManualCriterion, independentReviewPolicy, isManualCriterion, normalizeManualReviewerSessionIds } from './manual-review-policy.mjs';
+import { assertManualCriterion, independentReviewPolicy, isManualCriterion, normalizeManualReviewerSessionIds, manualReviewerRoles, liveReviewerSeat } from './manual-review-policy.mjs';
 import { reviewMatchesTask } from './technical-review-binding.mjs';
 import { storedArtifactCriterion } from './artifacts.mjs';
 import { storedDeploymentCriterion } from './verification.mjs';
@@ -112,12 +113,35 @@ function progress(store, task, context) {
 
 // A brief checks only stored facts. Finish still resolves the permanent
 // event, rechecks authority and hashes the actual evidence and subject.
-function manualAdvice(task, profile, actor, holder, questions, dependencies) {
+// Visibility is independent of permission. A UUID grant alone is no
+// evidence of a current team assignment or of a running agent process.
+function reviewerPool(profile, view) {
+  const roles = manualReviewerRoles(profile.acceptance?.manualReviewerRoleIds);
+  const active = new Set();
+  for (const task of view.tasks) {
+    if (roles && !roles.includes(task.role)) continue;
+    const role = view.roles.get(task.role);
+    const seat = liveReviewerSeat(task, roles ? role : role ?? { id: task.role }, view.now);
+    if (seat) active.add(seat.sessionUuid);
+  }
+  const eligible = roles ? [...active] : normalizeManualReviewerSessionIds(profile.acceptance?.manualReviewerSessionIds);
+  return { eligible, active, roleBased: roles !== undefined, policy: roles ?? eligible };
+}
+
+function reviewCoverage(pool, task) {
+  const authors = task ? independentReviewPolicy(task.acceptance.criterion)?.authors ?? [] : [];
+  const holder = uuid(task?.assignment?.holder);
+  const eligible = pool.eligible.filter(id => !authors.includes(id)
+    && (!task || !pool.roleBased || (holder && id !== holder)));
+  const live = eligible.filter(id => pool.active.has(id) && id !== holder).length;
+  return { eligible, coverage: { live, ...(live === 0 &&
+    { warning: 'No independent reviewer with a live assignment. Check the reviewer policy and team.' }) } };
+}
+
+function manualAdvice(task, view, profile, actor, holder, questions, dependencies) {
   const criterion = task.acceptance.criterion;
   assertManualCriterion(criterion);
-  const authors = independentReviewPolicy(criterion)?.authors ?? [];
-  const eligible = normalizeManualReviewerSessionIds(profile.acceptance?.manualReviewerSessionIds)
-    .filter(id => !authors.includes(id));
+  const { eligible } = reviewCoverage(view.reviewers, task);
   const review = task.currentTechnicalReview;
   if (review?.decision === 'accepted' && eligible.includes(uuid(review.reviewer)) &&
       reviewMatchesTask(task, review)) {
@@ -145,7 +169,7 @@ function verificationAdvice(task, view, actor, profile, questions, dependencies)
   const holder = lease.sessionUuid === uuid(actor);
   try {
     const criterion = task.acceptance?.criterion;
-    if (isManualCriterion(criterion)) return manualAdvice(task, profile, actor, holder, questions, dependencies);
+    if (isManualCriterion(criterion)) return manualAdvice(task, view, profile, actor, holder, questions, dependencies);
     if (criterion?.type === 'deployment-manifest') storedDeploymentCriterion(task);
     else storedArtifactCriterion(task);
     return holder ? 'task verify' : 'Contact the current holder for verification';
@@ -160,7 +184,8 @@ function verificationAdvice(task, view, actor, profile, questions, dependencies)
 }
 
 function taskFacts(store, task, view, actor, context, profile) {
-  const summary = summarizeTask(task, actor?.sessionUuid);
+  const checkpoint = progress(store, task, context);
+  const summary = summarizeTask(task, actor?.sessionUuid, checkpoint);
   const assignment = lease(task, view.now);
   const selected = assignment === 'expired' && actor && view.allowed
     ? store.nextTask({ actor, includeExpired: true, ...(task.role ? { role: task.role } : {}) }) : null;
@@ -185,12 +210,14 @@ function taskFacts(store, task, view, actor, context, profile) {
   const role = view.roles.get(task.role);
   const review = task.currentTechnicalReview;
   const note = task.comments?.findLast?.(item => item.kind === 'note' && item.text);
+  const update = summary.nextUpdate;
   const lastNote = note ? { by: note.author?.sessionUuid ?? null, at: note.createdAt ?? null, text: note.text } : null;
   return {
     ok: true, scope: 'task', id: task.id, revision: task.revision, state: task.state,
     run: operation(task, view, actor), externalProcesses: 'unknown', activity: 'unknown',
     restrictions: role?.instructions ?? null, blocker: task.blocker, nextAction: task.nextAction || null,
-    progress: progress(store, task, context), lastConfirmed: summary.lastConfirmed,
+    ...(update && { nextUpdate: update }),
+    progress: checkpoint, lastConfirmed: summary.lastConfirmed,
     lastVerified: task.lastVerified, evidence: task.evidence,
     currentTechnicalReview: review ? { decision: review.decision, rationale: review.rationale,
       ...(review.decision === 'accepted' && { reviewRef: review.ref }) } : null,
@@ -201,6 +228,8 @@ function taskFacts(store, task, view, actor, context, profile) {
     questions: summary.unresolvedQuestions, title: task.title, source: task.source,
     lastNote, receipt: task.run?.inspection?.receiptRef ?? task.run?.receiptRef ?? task.runHistory?.at?.(-1)?.receiptRef,
     verification: verificationAdvice(task, view, actor, profile, summary.unresolvedQuestions, dependencies),
+    ...(isManualCriterion(task.acceptance?.criterion) && !terminal(task) &&
+      { reviewers: reviewCoverage(view.reviewers, task).coverage }),
   };
 }
 
@@ -210,6 +239,7 @@ function compactTask(facts, fits, writeDetail) {
     run: facts.run, externalProcesses: 'unknown', activity: 'unknown', omitted: true,
     detail: 'details:00000000-0000-0000-0000-000000000000',
     restrictions: { seeDetail: true }, blocker: { seeDetail: true }, nextAction: { seeDetail: true },
+    ...(facts.nextUpdate && { nextUpdate: { seeDetail: true, warning: facts.nextUpdate.warning } }),
     progress: { seeDetail: true }, assignment: facts.assignment };
   if (!fits(result)) {
     const fallback = { ok: true, scope: 'task', omitted: true,
@@ -227,6 +257,11 @@ function compactTask(facts, fits, writeDetail) {
   // Keep the actionable check alongside the run and the three detail
   // markers before spending spare bytes on potentially long notes.
   if (!add('verification', facts.verification)) missing.verification = facts.verification;
+  if (facts.reviewers && !add('reviewers', facts.reviewers)) missing.reviewers = facts.reviewers;
+  if (facts.nextUpdate && !add('nextUpdate', facts.nextUpdate)) {
+    missing.nextUpdate = facts.nextUpdate;
+    add('nextUpdate', { ...facts.nextUpdate, excerpt: shortenUtf8(facts.nextUpdate.excerpt, 64), seeDetail: true });
+  }
   for (const key of ['restrictions', 'blocker', 'nextAction']) {
     const value = facts[key];
     if (!add(key, value)) {
@@ -309,10 +344,16 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
   // incrementally so a replacement with matching counters cannot splice data.
   const hash = createHash('sha256').update(JSON.stringify([view.projectId, view.root, view.dbPath,
     store.events({ limit: 1 }).items[0]?.details?.requestId, scope, input.role,
-    actor?.sessionUuid, role, view.goal, view.currentPriority]));
+    actor?.sessionUuid, role, view.goal, view.currentPriority, view.reviewers.roleBased,
+    // Bind configured grants, never time-dependent coverage. Expiration can
+    // change advice without changing any row in the selected queue.
+    view.reviewers.policy]));
   // Any selected row can lead a later page. The role projection omits
   // comments and review data, even when two forks share all counters.
   let leading;
+  const updates = new Map();
+  const page = tasks.slice(offset, offset + 100);
+  const visible = new Set(page);
   for (const task of tasks) {
     requireExecutionBudget(context);
     hash.update(JSON.stringify(pageTask(task)));
@@ -328,7 +369,13 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
       if (scope !== 'project') {
         leading.progress = progress(store, full, context);
         leading.criterion = full.acceptance?.criterion;
+        if (isManualCriterion(leading.criterion) && !terminal(full))
+          leading.reviewers = reviewCoverage(view.reviewers, full).coverage;
       }
+    }
+    if (visible.has(task)) {
+      const update = nextUpdate(full, task === page[0] ? leading.progress : undefined);
+      if (update) updates.set(task.id, update);
     }
     // A renewal during this read can change both the checkpoint and --next.
     // Keep those observations together without changing the order.
@@ -343,6 +390,7 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
   const result = { ok: true, scope, total: tasks.length, shown: 0, snapshot, nextOffset: offset,
     items: [], activity: 'unknown', externalProcesses: 'unknown', more: 'brief --task ID before acting' };
   if (scope === 'project') {
+    result.reviewers = reviewCoverage(view.reviewers).coverage;
     result.blocked = tasks.filter(task => task.blocker).length;
     result.expired = tasks.filter(task => lease(task, view.now) === 'expired').length;
     for (const key of ['goal', 'currentPriority']) {
@@ -361,13 +409,15 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
     }
   }
   if (input.me) result.sessionUuid = actor.sessionUuid;
-  for (const task of tasks.slice(offset, offset + 100)) {
+  for (const task of page) {
     const row = { id: task.id, priority: task.priority, role: task.role, assignment: lease(task, view.now),
       run: operation(task, view, actor), blocker: task.blocker, nextAction: task.nextAction || null,
       state: task.state, holder: task.assignment?.holder?.name ?? null, title: shortenUtf8(task.title, 100) };
     if (uuid(task.assignment?.holder)) row.holderId = uuid(task.assignment.holder);
     else row.holder = null;
     if (row.title !== task.title) row.omitted = true;
+    const update = takeover ? nextUpdate(task) : updates.get(task.id);
+    if (update) row.nextUpdate = update;
     if (takeover) row.action = 'task takeover';
     if (scope === 'project') {
       // Keep several lines of work visible even when the first task has a long history.
@@ -386,7 +436,7 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
       if (result.shown) break;
       const full = { ...row };
       row.omitted = true;
-      for (const key of ['criterion', 'questions', 'progress', 'title', 'nextAction', 'blocker', 'holder', 'holderId', 'role']) {
+      for (const key of ['criterion', 'questions', 'progress', 'title', 'nextAction', 'nextUpdate', 'blocker', 'holder', 'holderId', 'role', 'reviewers']) {
         if (canAdd(row)) break;
         if (row[key] == null) continue;
         row[key] = key === 'blocker' || key === 'nextAction' ? { seeTask: true } : undefined;
@@ -428,6 +478,7 @@ export function readBrief(profile, input, actor, context, fits) {
       roles: new Map(roles.map(role => [role.id, role])), byId: new Map(tasks.map(task => [task.id, task])),
       allowed: authorizeTaskOperation(profile, { action: 'takeover' }) === true,
       goal: profile.goal, currentPriority: profile.currentPriority };
+    view.reviewers = reviewerPool(profile, view);
     if (scope !== 'task') return listBrief(store, view, input, scope, actor, fits, excluded, context,
       detailWriter(profile, { operationContext: context }));
     requireValue(view.byId.has(input.task), 'TASK_NOT_FOUND', 'Task not found.');

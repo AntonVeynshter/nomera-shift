@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { requireValue } from './errors.mjs';
+import { isRoleId, assignmentState } from './roles.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validUuid = value => typeof value === 'string' && value.length === 36 && UUID.test(value);
@@ -17,9 +18,31 @@ export function normalizeManualReviewerSessionIds(raw) {
   return ids;
 }
 
-export function isManualReviewer(profile, sessionUuid) {
+// An explicit role policy replaces the historical UUID grants. Omission
+// preserves legacy projects. Neither the actor name nor actor.role is proof.
+export function manualReviewerRoles(raw) {
+  if (raw === undefined) return undefined;
+  requireValue(Array.isArray(raw) && raw.length <= 256 && Array.from(raw).every(isRoleId)
+    && new Set(raw).size === raw.length, 'INVALID_MANUAL_REVIEW_POLICY',
+  'acceptance.manualReviewerRoleIds requires at most 256 distinct role IDs.');
+  return [...raw];
+}
+
+export function liveReviewerSeat(task, role, now) {
+  if (!role || role.id !== task.role || (role.scope === 'resource' && role.resource !== task.resource)
+    || !['in_progress', 'open', 'waiting'].includes(task.state) || task.blocker
+    || task.assignment?.preparation === true || !Number.isSafeInteger(task.assignmentGeneration)
+    || task.assignmentGeneration < 1 || task.assignment?.generation !== task.assignmentGeneration
+    || typeof task.assignment.id !== 'string' || !task.assignment.id.trim() || task.assignment.id.length > 200) return null;
+  const lease = assignmentState(task, now);
+  return lease.state === 'live' ? lease : null;
+}
+
+export function isManualReviewer(profile, sessionUuid, seat) {
   if (!validUuid(sessionUuid)) return false;
   try {
+    const roles = manualReviewerRoles(profile?.acceptance?.manualReviewerRoleIds);
+    if (roles) return roles.includes(seat?.role) && seat.sessionUuid === sessionUuid.toLowerCase();
     return normalizeManualReviewerSessionIds(profile?.acceptance?.manualReviewerSessionIds)
       .includes(sessionUuid.toLowerCase());
   } catch {

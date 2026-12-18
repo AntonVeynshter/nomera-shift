@@ -89,9 +89,15 @@ function durable(store, id) {
   return { task: store.getTask(id), events: store.events({ limit: 1000 }).items };
 }
 
+function withoutInstructionUpdate(task) {
+  const expected = { ...task };
+  delete expected.nextUpdate;
+  return expected;
+}
+
 function unchangedExcept(before, after, fields) {
   const mutable = new Set([...fields, 'revision', 'updatedAt']);
-  assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort(), 'A neutral edit adds no task fields.');
+  assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort(), 'The task must have exactly the expected fields after the edit.');
   for (const key of Object.keys(before)) {
     if (!mutable.has(key)) assert.deepEqual(after[key], before[key], 'Unchanged task field: ' + key);
   }
@@ -157,13 +163,13 @@ test('metadata edit preserves exact text, omitted fields and UTF-16 boundary val
   task = freshTask(f.store, result);
   for (const field of ['title', 'source', 'nextAction']) assert.equal(task[field], boundary);
   assert.equal(task.priority, 4);
-  unchangedExcept(beforeBoundary, task, ['title', 'source', 'nextAction', 'priority']);
+  unchangedExcept({ ...beforeBoundary, nextUpdate: null }, task, ['title', 'source', 'nextAction', 'priority']);
   assert.equal(f.store.events({ taskId: task.id }).items.at(-1).details.reason, boundary);
   const beforeEmpty = task;
   task = freshTask(f.store, f.store.editTask(task.id, { source: '', nextAction: '' }, context(f.editor, task)));
   assert.equal(task.source, '');
   assert.equal(task.nextAction, '');
-  unchangedExcept(beforeEmpty, task, ['source', 'nextAction']);
+  unchangedExcept(withoutInstructionUpdate(beforeEmpty), task, ['source', 'nextAction']);
 });
 
 test('an explicitly authorized non-holder can edit metadata without an assignment fence or lease renewal', t => {
@@ -216,7 +222,8 @@ for (const requiresAuthorAcceptance of [false, true]) {
     const edited = freshTask(f.store, f.store.editTask(claimed.id, {
       title: 'Clarified task title.', source: '', priority: 1, nextAction: 'Finish the reviewed work.',
     }, context(f.editor, reviewedTask)));
-    unchangedExcept(reviewedTask, edited, ['title', 'source', 'priority', 'nextAction']);
+    assert.deepEqual(reviewedTask.nextUpdate, { source: 'review', at: reviewRecord.reviewedAt, excerpt: 'accepted' });
+    unchangedExcept({ ...reviewedTask, nextUpdate: null }, edited, ['title', 'source', 'priority', 'nextAction']);
     assert.deepEqual(edited.currentTechnicalReview, reviewRecord);
     const finished = freshTask(f.store, f.store.finishTask(edited.id, { verification: { ref: reviewRecord.ref } },
       context(f.holder, edited)));
@@ -226,7 +233,8 @@ for (const requiresAuthorAcceptance of [false, true]) {
     const finalRequest = context(f.editor, finished);
     const neutral = f.store.editTask(finished.id, { title: 'Administrative spelling correction.', nextAction: '' }, finalRequest);
     const finalTask = freshTask(f.store, neutral);
-    unchangedExcept(finished, finalTask, ['title', 'nextAction']);
+    assert.equal(finalTask.nextAction, '');
+    unchangedExcept(withoutInstructionUpdate(finished), finalTask, ['title', 'nextAction']);
     assert.deepEqual(f.store.getRequest(reviewed.requestId), reviewReceipt);
     f.closeAll();
     const reopened = f.open();

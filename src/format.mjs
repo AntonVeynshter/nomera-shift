@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nextUpdate } from './next-update.mjs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
@@ -26,7 +27,7 @@ export function shortenUtf8(text, maxBytes) {
   return text.slice(0, end) + '…';
 }
 
-export function summarizeTask(task, actorId) {
+export function summarizeTask(task, actorId, previousProgress) {
   const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   const questions = Array.isArray(task.comments) && task.comments.every((item) =>
     isRecord(item) && (item.kind === 'note' || item.kind === 'question'))
@@ -40,6 +41,7 @@ export function summarizeTask(task, actorId) {
   const hasRead = (question) => readerId !== null && Boolean(question.readBy?.some((reader) =>
     typeof reader.sessionUuid === 'string' && reader.sessionUuid.toLowerCase() === readerId));
   const inspection = task.run?.inspection;
+  const update = nextUpdate(task, previousProgress);
   return {
     id: task.id,
     revision: task.revision,
@@ -65,6 +67,7 @@ export function summarizeTask(task, actorId) {
     } : null,
     blocker: task.blocker ?? null,
     next: task.nextAction ?? '',
+    ...(update && { nextUpdate: update }),
     evidence: task.evidence ?? null,
     lastConfirmed: task.lastConfirmed ? {
       action: task.lastConfirmed.action,
@@ -151,6 +154,7 @@ function shortenView(view, budget, outcomePointer) {
   const task = view.task;
   if (task) {
     for (const key of ['title', 'blocker', 'next']) task[key] = shortenUtf8(task[key], budget);
+    if (task.nextUpdate) task.nextUpdate.excerpt = shortenUtf8(task.nextUpdate.excerpt, budget);
     if (task.assignment) task.assignment.holderName = shortenUtf8(task.assignment.holderName, budget);
     task.resource = wholeReference(task.resource, Math.max(128, budget), view.detail, '/task/resource');
     if (task.selectionReason) task.selectionReason = wholeReference(task.selectionReason, Math.max(128, budget), view.detail, '/task/selectionReason');
@@ -160,7 +164,14 @@ function shortenView(view, budget, outcomePointer) {
     if (task.technicalAcceptance) task.technicalAcceptance.evidence = wholeReference(task.technicalAcceptance.evidence, Math.max(128, budget), view.detail, '/task/evidence');
     for (const item of task.unresolvedQuestions.items ?? []) item.text = shortenUtf8(item.text, budget);
   }
-  if (view.selection) view.selection = wholeReference(view.selection, Math.max(128, budget), view.detail, '/selection');
+  if (view.selection?.basis && view.selection?.action) {
+    // Preserve the difference between continuation and a new claim even
+    // when the first skipped ID needs the full retained record.
+    if (byteLength(encode(view.selection)) > Math.max(128, budget)) {
+      delete view.selection.firstSkipped;
+      view.selection.seeDetail = true;
+    }
+  } else if (view.selection) view.selection = wholeReference(view.selection, Math.max(128, budget), view.detail, '/selection');
   if (view.error) view.error.message = shortenUtf8(view.error.message, budget);
   for (const key of ['message', 'note', 'next', 'chunk']) if (typeof view[key] === 'string') view[key] = shortenUtf8(view[key], budget);
   view.shortened = true;
@@ -178,6 +189,8 @@ function essentialView(view, outcomePointer) {
       ...(view.kind ? { kind: view.kind } : {}),
       ...(view.asOf ? { asOf: view.asOf } : {}),
       ...(view.reviewRef ? { reviewRef: view.reviewRef } : {}),
+      ...(view.selection?.basis && view.selection?.action &&
+        { selection: { action: view.selection.action, basis: view.selection.basis, seeDetail: true } }),
       ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
       ...(view.kind === 'role-next' && view.roleContext ? { roleContext: view.roleContext } : {}),
       ...(Object.hasOwn(view, 'cleanupFailed') ? { cleanupFailed: view.cleanupFailed } : {}),
@@ -198,6 +211,7 @@ function essentialView(view, outcomePointer) {
         run: task.run ? { id: task.run.id, state: task.run.state, outcome: compactOutcome(task.run.outcome, 96, view.detail, outcomePointer) } : null,
         blocker: shortenUtf8(task.blocker, 96),
         next: shortenUtf8(task.next, 96),
+        ...(task.nextUpdate && { nextUpdate: { ...task.nextUpdate, seeDetail: true } }),
         evidence: wholeReference(task.evidence, 128, view.detail, '/task/evidence'),
         lastConfirmed: compactConfirmed(task.lastConfirmed, 128, view.detail),
         unresolvedQuestions: {
@@ -298,6 +312,16 @@ export function formatBounded(value, { actorId, maxBytes = MAX_OUTPUT_BYTES, wri
   }
   view = essentialView(view, outcomePointer);
   encoded = encode(view);
+  if (byteLength(encoded) > maxBytes && view.task?.nextUpdate) {
+    // Never leave an instruction visible without the warning that qualified it.
+    view.task.next = '';
+    view.task.nextUpdate = { seeDetail: true };
+    encoded = encode(view);
+    if (byteLength(encoded) > maxBytes) {
+      delete view.task.nextUpdate;
+      encoded = encode(view);
+    }
+  }
   if (byteLength(encoded) > maxBytes && view.task?.unresolvedQuestions.coverage === 'unknown') {
     // Omit only the null list placeholder; all unknown counters remain null.
     delete view.task.unresolvedQuestions.items;

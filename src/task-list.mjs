@@ -27,19 +27,44 @@ export function projectTaskList(inventory, fits = defaultFit) {
     ...(task.assignment ? renewalObservation(task.assignment) : {}),
     ...(task.assignment?.preparation === true ? { preparation: true } : {}),
     ...(typeof task.title === 'string' ? taskTitlePreview(task.title) : {}),
-    ...(inventory.filter?.runId === undefined ? {} : { runMatch:
-      Object.hasOwn(inventory.runMatches ?? {}, task.id) ? inventory.runMatches[task.id]
-        : taskRunMatch(task, inventory.filter.runId) }),
+    ...(inventory.filter?.runId === undefined ? {} : { runMatch: runMatch(inventory, task) }),
   }));
-  const view = () => ({
+  return fitTaskList(inventory, tasks, fits);
+}
+
+function listHeader(inventory, returned) {
+  return {
     ok: true, kind: 'task-list',
     projectId: inventory.projectId, authorityId: inventory.authorityId, snapshotId: inventory.snapshotId,
-    total: inventory.total, offset: inventory.offset, returned: tasks.length,
-    nextOffset: inventory.offset + tasks.length < inventory.total ? inventory.offset + tasks.length : null,
+    total: inventory.total, offset: inventory.offset, returned,
+    nextOffset: inventory.offset + returned < inventory.total ? inventory.offset + returned : null,
     countsByState: inventory.countsByState,
     ...(inventory.filter ? { filters: Object.keys(inventory.filter), sourceTotal: inventory.sourceTotal } : {}),
-    tasks,
+  };
+}
+
+// A tuple never shortens a task ID. A run filter adds exactly one column.
+export function compactTaskList(inventory, fits) {
+  const withRun = inventory.filter?.runId !== undefined;
+  const columns = ['id', 'state', 'revision'];
+  if (withRun) columns.push('runMatch');
+  const tasks = inventory.tasks.map(task => {
+    const row = [task.id, task.state, task.revision];
+    if (withRun) row.push(runMatch(inventory, task));
+    return row;
   });
+  // Only the explicit CLI JSON Lines format fits each record separately.
+  if (fits === undefined) return { ...listHeader(inventory, tasks.length), columns, tasks };
+  return fitTaskList(inventory, tasks, fits, { columns });
+}
+
+function runMatch(inventory, task) {
+  return Object.hasOwn(inventory.runMatches ?? {}, task.id) ? inventory.runMatches[task.id]
+    : taskRunMatch(task, inventory.filter.runId);
+}
+
+function fitTaskList(inventory, tasks, fits, extra = {}) {
+  const view = () => ({ ...listHeader(inventory, tasks.length), ...extra, tasks });
   let payload = view();
   while (tasks.length > 1 && !fits(payload)) {
     tasks.pop();

@@ -222,6 +222,7 @@ function current(view, task, actor) {
   const summary = summarizeTask(card, uuid(actor));
   return { card, render: note => ({ ...ownership(view, card), revision: card.revision,
     blocker: note(card.blocker), next: note(card.nextAction), run: runInfo(card, view, actor),
+    ...(summary.nextUpdate && { nextUpdate: { ...summary.nextUpdate, excerpt: note(summary.nextUpdate.excerpt) } }),
     progress: checkpoint(card.assignment, note),
     questions: summary.unresolvedQuestions?.count ?? 'unknown',
     confirmed: card.lastConfirmed && { action: card.lastConfirmed.action,

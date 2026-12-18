@@ -179,6 +179,7 @@ function metadata(value) {
     assignmentGeneration: value.assignmentGeneration, role: value.role, resource: value.resource,
     assignment: value.assignment === null ? null : {
       id: value.assignment.id, generation: value.assignment.generation,
+      renewalNumber: value.assignment.renewalNumber, expiresAt: value.assignment.expiresAt,
       holder: { sessionUuid: value.assignment.holder.sessionUuid, name: value.assignment.holder.name },
     },
     run: value.run === null ? null : { runId: value.run.runId, state: value.run.state },
@@ -194,7 +195,7 @@ function tracedOpenStore(options) {
   const f = activeFixture;
   assert.ok(f && f.expectedCall, 'Only a selected tool call may open a store.');
   assert.deepEqual(Object.keys(options).sort(),
-    ['kind', 'adapter', 'dbPath', 'projectId', 'operationContext', 'initialize', 'readOnly', 'rolePolicies', 'cleanupDetails'].sort());
+    ['kind', 'adapter', 'dbPath', 'projectId', 'operationContext', 'initialize', 'readOnly', 'rolePolicies', 'cleanupDetails', ...(f.expectedCall.bound ? ['authorize'] : [])].sort());
   assert.notEqual(options.kind, 'source-only');
   assert.equal(options.adapter, 'sqlite');
   assert.equal(options.dbPath, f.dbPath);
@@ -229,8 +230,10 @@ function tracedOpenStore(options) {
   wrapped.nextTask = filters => {
     trace.nextCalls++;
     assert.equal(trace.nextCalls, 1);
-    assert.deepEqual(filters, f.expectedCall.filters,
-      'Original filters only; no caller actor, expiry, clock or policy hook.');
+    const expectedFilters = f.expectedCall.bound ? { ...f.expectedCall.filters,
+      actor: { ...ACTOR, sessionUuid: ACTOR.sessionUuid.toLowerCase() }, personal: true,
+      includeExpired: true, focusTaskIds: undefined } : f.expectedCall.filters;
+    assert.deepEqual(filters, expectedFilters, 'Only a fixed caller may receive personal advice.');
     trace.filters = structuredClone(filters);
     trace.realNextCalls++;
     const selected = store.nextTask(filters);
@@ -733,7 +736,7 @@ for (const era of ['legacy', 'modern']) {
       const beforeStores = f.storeTraces.length, beforeContexts = f.requestContexts.length;
       assert.equal(f.expectedCall, null);
       const result = await unchangedAuthority(f, { ...options, openAttempts }, async () => {
-        f.expectedCall = { filters: args ?? {}, policies: options.policies ?? {} };
+        f.expectedCall = { filters: args ?? {}, policies: options.policies ?? {}, bound: selected !== session };
         try { return options.id === undefined ? await selected.call(TOOL, args)
           : await selected.callWithId(TOOL, args, options.id); }
         finally { f.expectedCall = null; }
@@ -787,9 +790,9 @@ for (const era of ['legacy', 'modern']) {
     const descriptor = tools.find(tool => tool.name === TOOL);
     assert.equal(descriptor.inputSchema.type, 'object');
     assert.equal(descriptor.inputSchema.additionalProperties, false);
-    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['role', 'resource']);
+    assert.deepEqual(Object.keys(descriptor.inputSchema.properties), ['skip', 'role', 'resource']);
     assert.deepEqual(descriptor.inputSchema.required ?? [], []);
-    for (const key of ['role', 'resource'])
+    for (const key of ['skip', 'role', 'resource'])
       assert.deepEqual(descriptor.inputSchema.properties[key], { type: 'string', minLength: 1, maxLength: 200 });
     assert.equal(descriptor.annotations.readOnlyHint, true);
     assert.deepEqual(transport.forbidden, []);
@@ -952,7 +955,7 @@ for (const era of ['legacy', 'modern']) {
           acquisitions: 0, id: 'invalid-task-next-' + era + '-' + index,
         }), 'MCP_INPUT_INVALID');
       // Explicit own-undefined values are in-memory SDK vectors, not JSON wire data.
-      for (const key of ['role', 'resource'])
+      for (const key of ['skip', 'role', 'resource'])
         assertError(await query(session, { [key]: undefined }, {
           acquisitions: 0, id: 'undefined-task-next-' + era + '-' + key,
         }), 'MCP_INPUT_INVALID');
@@ -1014,9 +1017,11 @@ for (const era of ['legacy', 'modern']) {
     assert.deepEqual((await caller.catalogue()).map(tool => tool.name), CALLER_TOOLS);
     assert.equal(f.storeTraces.length, beforeCallerCatalogue);
     assert.equal(f.requestContexts.length, beforeCallerContexts);
-    assertSuccess(await query(caller), task());
+    assert.deepEqual((await query(caller)).payload, { ...expected(task()),
+      selection: { action: 'claim', basis: 'queue' } });
     await withTasks(f, [active, expired], async () =>
-      assertSuccess(await query(caller), null));
+      assert.deepEqual((await query(caller)).payload, { ...expected(active),
+        selection: { action: 'continue', basis: 'assigned' } }));
     assert.equal(gameCalls, 0, 'Caller attribution does not become task-selection authority.');
 
     const source = await attach(createReadOnlyServer({ projectPath: f.sourceRoot, env: {} }));

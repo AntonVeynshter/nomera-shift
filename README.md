@@ -241,7 +241,8 @@ For session-specific commands, supply your own `--agent-id UUID --agent NAME`. T
 | What am I responsible for? | `brief --me` | Assignments for this session |
 | Where did the last session stop? | `brief --task title` | Recorded progress, next action and linked operation |
 | Why is the review waiting? | `blockers --task preview` | The dependency path from `preview` to `title` |
-| What can I work on next? | `task next` | A recommendation that leaves ownership unchanged |
+| What can I work on next? | `task next` | With your identity, resume ready work first. Use `--skip ID` for an alternative and check `selection.action`. |
+| Who can review this work? | `brief --task ID` | Count independent reviewers with live assignments and flag missing coverage. |
 | What changed since my last check? | `changes --after POINT` | Events since the saved position |
 | Did my request succeed? | `request show REQUEST_ID` | The original result of a recorded request |
 

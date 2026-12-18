@@ -38,7 +38,7 @@ import { schema as inspectionSchema, validateSelection } from './inspection.mjs'
 import { readBlockers } from './blockers.mjs';
 import { readChanges } from './changes.mjs';
 import { briefSchema, readBrief } from './brief.mjs';
-import { projectTaskList } from './task-list.mjs';
+import { compactTaskList, projectTaskList } from './task-list.mjs';
 import { projectTaskMetadata, renewalObservation } from './task-metadata.mjs';
 import { normalizeInventoryFilter } from './inventory.mjs';
 import { projectTaskAcceptance } from './task-acceptance.mjs';
@@ -528,11 +528,12 @@ const DEFINITIONS = [
 {"name":"shift_usage_compare","description":"Inspect an owner-configured comparison. Unverified capture or accepted outcomes block a savings claim; this tool never runs the task helper.","inputSchema":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":128}},"required":["id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
   {
     name: 'shift_tasks_list',
-    description: 'Read bounded task metadata filtered by state, role, resource, literal ID/title and exact current/history runId. All filters combine with AND. Repeat the same filters, nextOffset and snapshotId. No mutation or initialization.',
+    description: 'List tasks by state, role, resource, literal ID/title and runId (AND). Use compact for ID/state/revision tuples. Repeat filters with nextOffset and snapshotId. Byte limits apply.',
     inputSchema: {
       type: 'object', properties: {
         offset: { ...offsetSchema, default: 0 },
         limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
+        compact: { type: 'boolean' },
         snapshotId: { type: 'string', minLength: 1 },
         literal: { type: 'string', minLength: 1, maxLength: 200 },
         runId: { type: 'string', minLength: 1, maxLength: 200 },
@@ -636,9 +637,10 @@ const DEFINITIONS = [
 
   {
     name: 'shift_tasks_next',
-    description: 'Select advisory metadata for one eligible unassigned task, even without a role catalogue. Existing dependencies, resources and capacities apply. This never claims work or authorizes a new launch.',
+    description: 'Bound callers get their own ready work first, then eligible work by role and priority. Unbound reads return unassigned work only. Skip one task for this read. No claim or launch.',
     inputSchema: {
       type: 'object', properties: {
+        skip: { type: 'string', minLength: 1, maxLength: 200 },
         role: { type: 'string', minLength: 1, maxLength: 200 },
         resource: { type: 'string', minLength: 1, maxLength: 200 },
       }, additionalProperties: false,
@@ -989,8 +991,8 @@ async function taskTextResult(profile, input, taskReader, requestId) {
   }
 }
 
-function taskNextResult(profile, input, requestId) {
-  let selected;
+function taskNextResult(profile, input, requestId, actor) {
+  let selected, selection;
   try {
     const helper = taskStoreOptions(profile);
     const store = openStore({
@@ -998,12 +1000,15 @@ function taskNextResult(profile, input, requestId) {
       ...helper,
       initialize: false,
       readOnly: true,
+      ...(actor && { authorize: argument => authorizeTaskOperation(profile, argument) }),
       rolePolicies: Object.fromEntries((profile.roles ?? []).map(role =>
         [role.id, { capacity: role.capacity, criticality: role.criticality, scope: role.scope, resource: role.resource,
           ...(role.leaseMs === undefined ? {} : { leaseMs: role.leaseMs }) }])),
     });
     try {
-      selected = store.nextTask(input);
+      if (actor) ({ task: selected, selection } = store.nextTask({ ...input, actor, personal: true,
+        includeExpired: true, focusTaskIds: profile.policy?.focusTaskIds }));
+      else selected = store.nextTask(input);
     } finally {
       store.close();
     }
@@ -1021,10 +1026,14 @@ function taskNextResult(profile, input, requestId) {
       return taskMetadataError('TASK_METADATA_INVALID');
     }
   }
-  const result = textResult({
-    ok: true, schema: 'shift.task-next-metadata.v1', projectId: profile.projectId,
-    advisory: true, task,
-  });
+  const payload = { ok: true, schema: 'shift.task-next-metadata.v1', projectId: profile.projectId,
+    advisory: true, task, ...(selection && { selection }) };
+  let result = textResult(payload);
+  if (selection && !taskResultFits(result, requestId)) {
+    const { action, basis, skipped } = selection;
+    result = textResult({ ...payload, selection: { action, basis, skipped } });
+    if (!taskResultFits(result, requestId)) result = textResult({ ...payload, selection: { action, basis } });
+  }
   requireValue(taskResultFits(result, requestId), 'MCP_OUTPUT_TOO_LARGE', MESSAGES.MCP_OUTPUT_TOO_LARGE);
   return result;
 }
@@ -1343,7 +1352,8 @@ async function taskInventoryResult(profile, input, inventoryReader, requestId) {
     }, { offset: input.offset ?? 0, limit: input.limit ?? 25,
       ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
       ...normalizeInventoryFilter(input) }, { metadataOnly: true });
-    const page = projectTaskList(inventory, payload => taskResultFits(textResult(payload), requestId));
+    const projectPage = input.compact ? compactTaskList : projectTaskList;
+    const page = projectPage(inventory, payload => taskResultFits(textResult(payload), requestId));
     return textResult(page);
   } catch (error) {
     taskInventoryError(error);
@@ -3447,10 +3457,10 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       }
       if (taskNext) {
         const original = request.params.arguments ?? {};
-        requireValue(Object.keys(original).every(key => ['role', 'resource'].includes(key)),
+        requireValue(Object.keys(original).every(key => ['role', 'resource', 'skip'].includes(key)),
           'MCP_INPUT_INVALID', MESSAGES.MCP_INPUT_INVALID);
         taskNextInput = {};
-        for (const key of ['role', 'resource']) {
+        for (const key of ['role', 'resource', 'skip']) {
           if (!Object.hasOwn(original, key)) continue;
           const value = original[key];
           requireValue(typeof value === 'string' && value.trim().length > 0 && value.length <= 200,
@@ -3587,7 +3597,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       else if (deploymentObservations)
         result = deploymentObservationResult(profile, deploymentObservationsInput, context.mcpReq.id, { operationContext });
       else if (taskNext)
-        result = taskNextResult(profile, taskNextInput, context.mcpReq.id);
+        result = taskNextResult(profile, taskNextInput, context.mcpReq.id, binding?.actor);
       else if (outboxList)
         result = outboxListResult(profile, outboxListInput, binding.actor, context.mcpReq.id, operationContext);
       else if (outboxShow)

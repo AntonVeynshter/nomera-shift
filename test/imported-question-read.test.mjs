@@ -288,8 +288,11 @@ for (const action of ['question-read', 'question-resolve']) {
       }
       assert.deepEqual(current, {
         ...original, revision: original.revision + 1, updatedAt: current.updatedAt,
+        ...(action === 'question-resolve' && { nextUpdate: {
+          source: 'answer', at: expectedQuestion.resolution.at, excerpt: 'Question answered',
+        } }),
         comments: [original.comments[0], expectedQuestion],
-      }, 'Only the selected question, task revision and update time change.');
+      }, 'Only resolution adds an update to the plan alongside the question change.');
       assert.deepEqual(current.assignment, original.assignment);
       assert.ok(Date.parse(current.assignment.expiresAt) > changed.endedAt);
 

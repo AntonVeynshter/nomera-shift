@@ -503,6 +503,14 @@ test('real SQLite run membership survives metadata and complete readers, CLI and
         sessions.push(session);
         readers.push({ name: 'MCP ' + era, ...session });
       }
+      const compact = await compactCLI(f, '--all', '--run-id', runId);
+      assert.deepEqual(compact.header.columns, ['id', 'state', 'revision', 'runMatch']);
+      assert.deepEqual(compact.rows.map(([id, , , runMatch]) => ({ id, runMatch })), expected);
+      for (const session of sessions) {
+        const page = await session.call({ compact: true, runId });
+        assert.deepEqual(page.columns, compact.header.columns);
+        assert.deepEqual(page.tasks, compact.rows);
+      }
       const combined = { state: 'waiting', role: 'reviewer',
         resource: cards.get('run-current').resource, literal: 'needle', runId };
       for (const [filter, expectedRows] of [
@@ -524,3 +532,84 @@ test('real SQLite run membership survives metadata and complete readers, CLI and
       for (const session of sessions.reverse()) await session.close();
     }
   });
+
+async function compactCLI(f, ...args) {
+  const result = await runCLI(['task', 'list', '--project', f.root, '--compact', ...args], { env: {} });
+  assert.equal(result.exitCode, 0, result.output.slice(0, 512));
+  assert.ok(result.output.endsWith('\n'));
+  const [header, ...rows] = result.output.trimEnd().split('\n').map(line => {
+    assert.ok(bytes(line + '\n') <= 2048);
+    return JSON.parse(line);
+  });
+  assert.equal(header.ok, true);
+  assert.equal(header.returned, rows.length);
+  assert.equal(Object.hasOwn(header, 'tasks'), false);
+  return { header, rows, size: bytes(result.output) };
+}
+
+test('compact CLI returns 100 complete IDs or the entire queue in a single consistent read', async t => {
+  const ids = Array.from({ length: 1940 }, (_, i) => 'review-queue-ticket-' + String(i).padStart(4, '0'));
+  const f = fixture(t, ids);
+  const before = snapshot(f);
+  const expected = ids.map(id => [id, 'open', 1]);
+  const first = await compactCLI(f, '--limit', '100');
+  assert.deepEqual(first.header.columns, ['id', 'state', 'revision']);
+  assert.equal(first.header.nextOffset, 100);
+  assert.deepEqual(first.rows, expected.slice(0, 100));
+  const paged = [...first.rows];
+  let offset = first.header.nextOffset;
+  while (offset !== null) {
+    assert.equal(offset, paged.length);
+    const next = await compactCLI(f, '--offset', String(offset), '--snapshot-id', first.header.snapshotId);
+    assert.equal(next.header.snapshotId, first.header.snapshotId);
+    assert.equal(next.rows.length, Math.min(100, ids.length - offset));
+    assert.ok(next.rows.length > 0);
+    paged.push(...next.rows);
+    offset = next.header.nextOffset;
+  }
+  assert.deepEqual(paged, expected);
+  const entire = await compactCLI(f, '--all');
+  assert.equal(entire.header.snapshotId, first.header.snapshotId);
+  assert.equal(entire.header.total, ids.length);
+  assert.equal(entire.header.nextOffset, null);
+  assert.deepEqual(entire.rows, expected);
+  const session = await mcpConsumer(f.root, 'modern');
+  try {
+    const input = { compact: true, limit: 100, snapshotId: entire.header.snapshotId };
+    const rows = [];
+    let pages = 0;
+    do {
+      const page = await session.call({ ...input, offset: rows.length });
+      assert.equal(page.ok, true);
+      assert.equal(page.offset, rows.length);
+      assert.equal(page.snapshotId, input.snapshotId);
+      assert.ok(page.returned > 0 && page.returned === page.tasks.length);
+      rows.push(...page.tasks);
+      assert.equal(page.nextOffset, rows.length === ids.length ? null : rows.length);
+      pages++;
+    } while (rows.length < ids.length);
+    assert.deepEqual(rows, expected);
+    t.diagnostic('COMPACT_MCP ' + JSON.stringify({ total: rows.length, pages }));
+  } finally { await session.close(); }
+  const filtered = await compactCLI(f, '--all', '--state', 'open', '--literal', 'ticket-001');
+  assert.equal(filtered.header.sourceTotal, ids.length);
+  assert.deepEqual(filtered.rows, expected.slice(10, 20));
+  const empty = await compactCLI(f, '--all', '--state', 'completed');
+  assert.equal(empty.header.nextOffset, null);
+  assert.deepEqual(empty.rows, []);
+  for (const [args, code] of [
+    [['--all'], 'ARGUMENT_INVALID'],
+    [['--compact', '--all', '--offset', '0'], 'ARGUMENT_INVALID'],
+    [['--compact', '--all', '--limit', '100'], 'ARGUMENT_INVALID'],
+    [['--compact', '--offset', '1'], 'INVENTORY_SNAPSHOT_REQUIRED'],
+    [['--compact', '--all', '--state', 'open', '--snapshot-id', first.header.snapshotId],
+      'INVENTORY_SNAPSHOT_CHANGED'],
+  ]) {
+    const result = await runCLI(['task', 'list', '--project', f.root, ...args], { env: {} });
+    assert.equal(result.exitCode, 1);
+    assert.equal(JSON.parse(result.output).error.code, code);
+  }
+  assertUnchanged(f, before);
+  t.diagnostic('COMPACT_QUEUE ' + JSON.stringify({ total: ids.length, first: first.rows.length,
+    pageBytes: first.size, allBytes: entire.size }));
+});

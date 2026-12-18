@@ -63,7 +63,7 @@ export function assertSqliteInventorySnapshot(authority, page) {
 /** Format selected complete records or the explicitly requested list metadata. */
 export function projectSqliteInventory(data, authority, page, states) {
   const { authorityId, snapshotId } = assertSqliteInventorySnapshot({ ...authority, ledger: data.ledger }, page);
-  if (!Array.isArray(data.tasks) || data.tasks.length > page.limit
+  if (!Array.isArray(data.tasks) || (page.all ? data.tasks.length !== data.total : data.tasks.length > page.limit)
     || !Number.isSafeInteger(data.total) || data.total < 0
     || !Number.isSafeInteger(data.sourceTotal) || data.sourceTotal < data.total
     || !record(data.countsByState)) sourceError('The inventory query returned an invalid page.');

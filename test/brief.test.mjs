@@ -13,6 +13,8 @@ import { createCallerBoundServer } from '../src/mcp-server.mjs';
 import { initializeProject, taskStoreOptions } from '../src/profile-composition.mjs';
 import { createSqliteClient } from '../src/sqlite-client.mjs';
 import { openStore } from '../src/store.mjs';
+import { readBrief } from '../src/brief.mjs';
+import { createExecutionContext } from '../src/execution-context.mjs';
 
 const bin = fileURLToPath(new URL('../bin/nomera-shift.mjs', import.meta.url));
 const person = name => ({ name, sessionUuid: randomUUID() });
@@ -56,7 +58,7 @@ function fixture(t, configure = {}) {
       } catch (error) { reject(error); }
     });
   });
-  return { root, options, open, make, cli };
+  return { root, profile, options, open, make, cli };
 }
 
 async function connect(t, root, actor, rpcId, era = 'modern') {
@@ -740,4 +742,345 @@ test('L-01 missing target holder with a named ID skips only the affected role', 
     { code: 'ASSIGNMENT_HOLDER_UNKNOWN' });
   assert.equal(store.getRequest(request.requestId), null);
   assert.deepEqual(store.getTask(task.id), task);
+});
+
+test('personal next prefers ready assignments, scopes work and explains skipped cards without changing them', async t => {
+  const f = fixture(t, { roles: [{ id: 'build', capacity: 2, criticality: 'low' },
+    { id: 'archive', capacity: 2, criticality: 'critical' }] });
+  const old = f.open({ now: () => Date.now() - 7200000 });
+  old.claimTask('old', {}, fence(b, f.make(old, 'old', { role: 'archive', priority: 0 })));
+  const s = f.open();
+  f.make(s, 'other', { role: 'archive', priority: 0 });
+  f.make(s, 'available', { priority: 4 });
+  s.claimTask('mine', {}, fence(a, f.make(s, 'mine', { priority: 3 })));
+  s.claimTask('blocked', {}, fence(a, f.make(s, 'blocked', { priority: 0 })));
+  s.editTask('blocked', { blocker: 'Needs input' }, fence(b, s.getTask('blocked')));
+  const before = s.events({ limit: 50 });
+  const next = (...args) => f.cli(a, 'task', 'next', ...args);
+  const own = await next();
+  assert.equal(own.task.id, 'mine');
+  assert.equal(own.selection.action, 'continue');
+  assert.equal(own.selection.skipped.blocked, 1);
+  assert.match(own.task.selectionReason, /without_claim/);
+  const agent = await connect(t, f.root, a);
+  const advice = args => agent('shift_tasks_next', args);
+  assert.deepEqual((await advice({})).selection, own.selection);
+  const alternate = await next('--skip', 'mine');
+  assert.equal(alternate.task.id, 'available');
+  assert.equal(alternate.selection.basis, 'heldRole');
+  assert.deepEqual((await advice({ skip: 'mine' })).selection, alternate.selection);
+  assert.equal((await next('--role', 'archive')).task.id, 'other');
+  const file = path.join(f.root, '.nomera-shift', 'profile.json');
+  const config = JSON.parse(fs.readFileSync(file));
+  config.policy.focusTaskIds = ['blocked', 'other'];
+  fs.writeFileSync(file, JSON.stringify(config));
+  assert.equal((await next()).task.id, 'other');
+  const empty = await advice({ role: 'build' });
+  assert.equal(empty.task, null);
+  assert.equal(empty.selection.skipped.blocked, 1);
+  assert.equal(empty.selection.skipped.outsideScope, 1);
+  assert.deepEqual(s.events({ limit: 50 }), before);
+});
+
+test('personal next leaves a pending run alone, suppresses unrelated expired work and keeps explicit takeover', async t => {
+  const f = fixture(t, { roles: [{ id: 'build', capacity: 2 }, { id: 'archive', capacity: 1 }] });
+  const old = f.open({ now: () => Date.now() - 7200000 });
+  old.claimTask('old', {}, fence(b, f.make(old, 'old', { role: 'archive' })));
+  const s = f.open();
+  s.claimTask('held', {}, fence(a, f.make(s, 'held')));
+  s.waitTask('held', { run: { runId: 'running', attemptId: 'first' },
+    nextAction: 'Inspect the existing run' }, fence(a, s.getTask('held')));
+  const read = await f.cli(a, 'task', 'next');
+  assert.equal(read.task, null, JSON.stringify(read));
+  assert.equal(read.selection.skipped.inspectRun, 1);
+  assert.equal(read.selection.skipped.expiredOutsideFocus, 1);
+  assert.equal((await f.cli(a, 'task', 'next', '--role', 'archive')).selection.action, 'takeover');
+  const mcp = await connect(t, f.root, a);
+  assert.equal((await mcp('shift_tasks_next', { role: 'archive' })).selection.action, 'takeover');
+  assert.equal((await f.cli(a, 'brief', '--takeovers')).items[0].id, 'old');
+  assert.equal(s.getTask('held').run.runId, 'running');
+});
+
+test('live reviewer role follows transfer, excludes holder and authors, rechecks at finish, preserves replay', async t => {
+  const f = fixture(t, { acceptance: { technicalAcceptance: 'current-holder',
+    manualReviewerRoleIds: ['review'], manualReviewerSessionIds: [a.sessionUuid, b.sessionUuid] },
+    roles: [{ id: 'build', capacity: 1 }, { id: 'review', capacity: 3 }] });
+  const s = f.open();
+  fs.writeFileSync(path.join(f.root, 'proof.txt'), 'exact');
+  const criterion = { type: 'manual', description: 'Exact', independentReview: { authors: [b.sessionUuid],
+    subject: { ref: 'proof.txt', sha256: createHash('sha256').update('exact').digest('hex'), revision: 'v1' } } };
+  const id = 'package';
+  s.claimTask(id, {}, fence(a, f.make(s, id, { acceptance: { criterion } })));
+  const card = () => f.cli(a, 'brief', '--task', id);
+  const seat = (name, who) => s.claimTask(name, {}, fence(who, f.make(s, name, { role: 'review' })));
+  const review = (who, request = randomUUID()) => f.cli(who, 'task', 'review', id, '--decision', 'accepted',
+    '--reason', 'Checked', '--artifact', 'proof.txt', '--request-id', request);
+  const finish = ref => f.cli(a, 'task', 'finish', id, '--evidence', ref, '--request-id', randomUUID());
+  assert.equal((await f.cli(a, 'brief')).reviewers.live, 0);
+  assert.match((await card()).reviewers.warning, /No independent/);
+  assert.equal((await review(b)).error.code, 'NOT_AUTHORIZED');
+  seat('self', a);
+  seat('author', b);
+  assert.equal((await review(a)).error.code, 'NOT_AUTHORIZED');
+  assert.equal((await review(b)).error.code, 'REVIEW_AUTHOR_CONFLICT');
+  assert.equal((await card()).reviewers.live, 0);
+  seat('inspector', c);
+  const client = await connect(t, f.root, c);
+  const current = await client('shift_brief', { task: id });
+  assert.equal(current.reviewers.live, 1);
+  assert.equal(current.verification, 'task review');
+  const row = s.getTask(id);
+  const request = { taskId: id, requestId: randomUUID(), decision: 'accepted', reason: 'Read',
+    artifact: 'proof.txt', expectedRevision: row.revision, assignmentId: row.assignment.id,
+    assignmentGeneration: row.assignmentGeneration };
+  const accepted = (await client('shift_tasks_review', request)).result;
+  assert.ok(accepted.reviewRef, JSON.stringify(accepted));
+  const d = person('Replacement');
+  s.transferTask('inspector', { to: d, reason: 'Shift change' }, fence(c, s.getTask('inspector')));
+  assert.equal((await client('shift_tasks_review', request)).result.reviewRef, accepted.reviewRef);
+  assert.equal((await review(c)).error.code, 'NOT_AUTHORIZED');
+  assert.equal((await finish(accepted.reviewRef)).error.code, 'NOT_AUTHORIZED');
+  const replacement = await review(d);
+  assert.ok(replacement.reviewRef, JSON.stringify(replacement));
+  assert.ok((await finish(replacement.reviewRef)).ok);
+  assert.equal(s.getTask(id).state, 'completed');
+});
+
+test('a configured reviewer list without active seats is visible even on legacy profiles', async t => {
+  const f = fixture(t, { acceptance: { manualReviewerSessionIds: [b.sessionUuid, c.sessionUuid] } });
+  const s = f.open();
+  s.claimTask('work', {}, fence(a, f.make(s, 'work')));
+  const brief = () => f.cli(a, 'brief', '--task', 'work');
+  const result = await brief();
+  assert.equal(result.reviewers.live, 0);
+  assert.match(result.reviewers.warning, /live assignment/);
+  assert.match(result.verification, /authorized reviewer/i);
+  s.claimTask('extra', {}, fence(c, f.make(s, 'extra')));
+  assert.deepEqual((await brief()).reviewers, { live: 1 });
+});
+
+test('live reviewer authority expires before commit and leaves no stale acceptance', t => {
+  const f = fixture(t);
+  let clock = Date.now();
+  const s = f.open({ now: () => clock, leaseMs: 30000, rolePolicies: { build: { capacity: 3 } },
+    manualReviewerRoleIds: ['build'], inspectReviewEvidence: () => {
+      clock += 20001;
+      return { ref: 'review', realPath: path.join(f.root, 'review'), sha256: 'a'.repeat(64), bytes: 7 };
+    } });
+  s.claimTask('reviewer', {}, fence(b, f.make(s, 'reviewer')));
+  clock += 10000;
+  s.claimTask('work', {}, fence(a, f.make(s, 'work')));
+  const before = s.getTask('work');
+  const review = () => s.reviewTask('work', { decision: 'accepted', rationale: 'Read it', artifactRef: 'review' },
+    fence(b, before));
+  assert.throws(review, { code: 'ASSIGNMENT_EXPIRED' });
+  assert.throws(review, { code: 'NOT_AUTHORIZED' });
+  assert.deepEqual(s.getTask('work'), before);
+});
+
+test('personal next prefers recent work at equal priority and can skip one held task', async t => {
+  const f = fixture(t);
+  let clock = Date.now() - 15000;
+  const s = f.open({ now: () => clock });
+  for (const name of ['old', 'current']) {
+    s.claimTask(name, {}, fence(a, f.make(s, name)));
+    clock += 5000;
+  }
+  const offered = await f.cli(a, 'task', 'next');
+  assert.equal(offered.task.id, 'current');
+  assert.equal(offered.selection.skipped.lowerRank, 1);
+  assert.equal((await f.cli(a, 'task', 'next', '--skip', 'current')).task.id, 'old');
+});
+
+test('live reviewer roles reject malformed configuration, empty roles and expired grants', async t => {
+  const f = fixture(t, { acceptance: { manualReviewerRoleIds: ['build'], manualReviewerSessionIds: [c.sessionUuid] } });
+  const old = f.open({ now: () => Date.now() - 7200000 });
+  old.claimTask('old', {}, fence(c, f.make(old, 'old')));
+  const s = f.open();
+  s.claimTask('work', {}, fence(a, f.make(s, 'work')));
+  const review = () => f.cli(c, 'task', 'review', 'work', '--reason', 'Checked', '--decision', 'accepted',
+    '--artifact', 'absent.txt', '--request-id', randomUUID());
+  assert.equal((await review()).error.code, 'NOT_AUTHORIZED');
+  const file = path.join(f.root, '.nomera-shift', 'profile.json');
+  const config = JSON.parse(fs.readFileSync(file));
+  for (const roles of [[], null, 'build', ['build', 'build'], [' '], ['retired']]) {
+    config.acceptance.manualReviewerRoleIds = roles;
+    fs.writeFileSync(file, JSON.stringify(config));
+    assert.equal((await review()).error.code,
+      JSON.stringify(roles) === '[]' || roles?.[0] === 'retired' ? 'NOT_AUTHORIZED' : 'INVALID_MANUAL_REVIEW_POLICY');
+  }
+});
+
+test('F-01 reviewer expiry refreshes coverage without replacing an unchanged queue cursor', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = fixture(t), s = f.open({ leaseMs: 1000 });
+  for (let i = 0; i < 15; i++) f.make(s, 'row-' + i);
+  const seat = f.make(s, 'seat', { role: 'review' });
+  s.claimTask(seat.id, {}, fence(b, seat));
+  const profile = { ...f.profile, roles: [{ id: 'build', capacity: 4 }, { id: 'review', capacity: 1 }] };
+  const read = (input = {}) => readBrief(profile, input, a, createExecutionContext(),
+    page => Buffer.byteLength(JSON.stringify(page)) <= 1500);
+  for (const [field, values, other] of [
+    ['manualReviewerRoleIds', ['review'], ['other']],
+    ['manualReviewerSessionIds', [b.sessionUuid], [a.sessionUuid]],
+  ]) {
+    profile.acceptance = { [field]: values };
+    const first = read(), next = { offset: first.nextOffset, snapshot: first.snapshot };
+    assert.ok(next.offset > 0);
+    const id = read(next).items[0].id;
+    assert.equal(first.reviewers.live, 1);
+    t.mock.timers.tick(1001);
+    const after = read(next);
+    assert.equal(after.items[0].id, id);
+    assert.equal(after.reviewers.live, 0);
+    assert.match(after.reviewers.warning, /No independent reviewer/);
+    profile.acceptance = { [field]: other };
+    assert.throws(() => read(next), { code: 'BRIEF_STALE' });
+    if (field === 'manualReviewerRoleIds') s.takeoverTask(seat.id,
+      { reason: 'Seat expired', nextAction: 'Review' }, fence(b, s.getTask(seat.id)));
+  }
+});
+
+test('restoring an assignment keeps a later checkpoint beside next until the plan changes', async t => {
+  const f = fixture(t), s = f.open({ now: () => Date.now() - 7200000 });
+  const id = 'restore-plan', get = () => s.getTask(id);
+  const next = 'Build the package';
+  s.claimTask(id, {}, fence(a, f.make(s, id, { nextAction: next })));
+  s.renewTask(id, { progress: 'Build passed', evidence: 'log:success' },
+    { ...fence(a, get()), expectedRenewalNumber: 0 });
+  const at = get().assignment.renewedAt;
+  const join = await f.cli(b, 'role', 'join', '--request-id', randomUUID());
+  assert.equal(join.selection.action, 'takeover');
+  assert.equal(get().nextAction, next);
+  const mcp = await connect(t, f.root, b);
+  for (const card of [
+    (await f.cli(b, 'task', 'next')).task,
+    (await f.cli(b, 'role', 'next')).task,
+    (await f.cli(b, 'task', 'show', id)).task,
+    await f.cli(b, 'brief', '--task', id),
+    (await f.cli(b, 'brief', '--me')).items[0],
+    await mcp('shift_brief', { task: id }),
+    (await mcp('shift_brief', { me: true })).items[0],
+  ]) {
+    assert.equal(card.next ?? card.nextAction, next);
+    assert.equal(card.nextUpdate?.source, 'progress');
+    assert.equal(card.nextUpdate.at, at);
+    assert.equal(card.nextUpdate.order, 'newer');
+    assert.equal(card.nextUpdate.excerpt, 'Build passed');
+    assert.match(card.nextUpdate.warning, /before repeating/i);
+  }
+  const writer = f.open();
+  writer.commentTask(id, { text: 'Artifact published' }, fence(b, get()));
+  const show = async () => (await f.cli(b, 'task', 'show', id)).task;
+  assert.equal((await show()).nextUpdate.excerpt, 'Artifact published');
+  writer.commentTask(id, { kind: 'question', text: 'Ready?' }, fence(b, get()));
+  assert.equal((await show()).nextUpdate.source, 'note');
+  writer.editTask(id, { nextAction: 'Inspect the artifact' }, fence(b, get()));
+  assert.equal((await show()).nextUpdate, undefined);
+  const renew = (text, extra = {}) => writer.renewTask(id, { progress: text, evidence: 'log', ...extra },
+    { ...fence(b, get()), expectedRenewalNumber: get().assignment.renewalNumber });
+  renew('Artifact checked');
+  assert.equal((await show()).nextUpdate.excerpt, 'Artifact checked');
+  renew('Checked again', { nextAction: 'Inspect the artifact' });
+  assert.equal((await show()).nextUpdate, undefined);
+});
+
+test('a later note remains visible on compact briefs and restored cards without replacing the instruction', async t => {
+  const f = fixture(t), s = f.open({ now: () => 1800000000000 });
+  const id = 'note', nextAction = 'Build once';
+  const get = () => s.getTask(id);
+  s.claimTask(id, {}, fence(a, f.make(s, id, { title: 'Large '.repeat(1000), nextAction })));
+  s.commentTask(id, { text: 'Already built ' + '\u{1F600}'.repeat(5000) }, fence(a, get()));
+  const at = get().comments.at(-1).createdAt;
+  s.reassignTask(id, { to: b, reason: 'Recover' }, fence(c, get()));
+  const brief = await f.cli(b, 'brief', '--task', id);
+  assert.equal(brief.nextAction, nextAction);
+  assert.equal(brief.nextUpdate.source, 'note');
+  assert.equal(brief.nextUpdate.at, at);
+  assert.equal(brief.nextUpdate.order, 'newer');
+  assert.match(brief.nextUpdate.excerpt, /^Already built/);
+  assert.ok(brief.nextUpdate.excerpt.isWellFormed());
+  assert.ok(brief.detail);
+  const full = get();
+  assert.ok(!JSON.stringify(full.nextUpdate).includes('Already built'));
+  assert.equal(full.comments.length, 1);
+});
+
+test('legacy recovery labels unknown plan order and a changed plan clears the hint', async t => {
+  const f = fixture(t);
+  const s = imported(f, ['absent'], ([card]) => {
+    card.assignment.renewedAt = card.assignment.claimedAt;
+    card.assignment.progress = 'Old build result';
+    card.assignment.evidence = 'fixture:old';
+    delete card.nextUpdate;
+  });
+  const result = await f.cli(b, 'role', 'join', '--request-id', randomUUID());
+  assert.equal(result.selection.action, 'takeover');
+  const read = () => f.cli(b, 'brief', '--task', 'absent');
+  const first = await read();
+  assert.equal(first.nextUpdate.order, 'unknown');
+  assert.equal(first.nextUpdate.excerpt, 'Old build result');
+  s.editTask('absent', { nextAction: 'Verify the saved output' }, fence(b, s.getTask('absent')));
+  assert.equal((await read()).nextUpdate, undefined);
+});
+
+for (const alternative of ['tester', null]) {
+  test('personal next skips a removed role with ' + (alternative ?? 'no alternative'), async t => {
+    const tester = { id: 'tester', capacity: 1 };
+    const f = fixture(t, { roles: [{ id: 'developer', capacity: 2 }, tester] });
+    const s = f.open();
+    const held = f.make(s, 'held', { role: 'developer' });
+    const removed = f.make(s, 'removed', { role: 'developer', priority: 0 });
+    if (alternative) f.make(s, 'available', { role: alternative, priority: 4 });
+    s.claimTask(held.id, {}, fence(a, held));
+    s.editTask(held.id, { blocker: 'Dependency' }, fence(a, s.getTask(held.id)));
+    const file = f.profile.profileFile;
+    const profile = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...profile, roles: [tester] }));
+    const caller = await connect(t, f.root, a);
+    const before = s.getTask(held.id), events = s.events({ limit: 50 });
+    const check = async (id, action, cli = [], input = {}) => {
+      const viaCLI = await f.cli(a, 'task', 'next', ...cli);
+      const viaMCP = await caller('shift_tasks_next', input);
+      for (const result of [viaCLI, viaMCP]) {
+        assert.equal(result.ok, true, JSON.stringify(result));
+        assert.equal(result.task === null ? null : result.task.id, id);
+        assert.equal(result.selection.action, action);
+        if (action !== 'continue') assert.equal(result.selection.skipped.roleNotFound, 1);
+      }
+      assert.deepEqual(viaMCP.selection, viaCLI.selection);
+    };
+    await check(alternative ? 'available' : null, alternative ? 'claim' : 'none');
+    await check(null, 'none', ['--role', 'developer'], { role: 'developer' });
+    assert.equal((await f.cli(a, 'task', 'claim', removed.id, '--revision', '1',
+      '--request-id', randomUUID())).error.code, 'ROLE_NOT_FOUND');
+    const refused = await caller('shift_tasks_claim', { taskId: removed.id, expectedRevision: 1,
+      assignmentId: null, assignmentGeneration: 0, requestId: randomUUID() });
+    assert.equal(refused.error.code, 'ROLE_NOT_FOUND');
+    assert.deepEqual(s.getTask(removed.id), removed);
+    assert.deepEqual(s.getTask(held.id), before);
+    assert.deepEqual(s.events({ limit: 50 }), events);
+    s.editTask(held.id, { blocker: null, reason: 'Dependency completed' }, fence(a, before));
+    await check(held.id, 'continue');
+    assert.deepEqual(s.getTask(held.id).assignment, before.assignment);
+    if (alternative) {
+      const claim = await f.cli(a, 'task', 'claim', 'available', '--revision', '1', '--request-id', randomUUID());
+      assert.equal(claim.ok, true, JSON.stringify(claim));
+    }
+  });
+}
+
+test('personal next preserves roleless work and a profile without a role catalogue', async t => {
+  for (const roles of [[{ id: 'other', capacity: 1 }], []]) {
+    const f = fixture(t, { roles }), s = f.open();
+    f.make(s, 'named', { role: 'old', priority: 0 });
+    f.make(s, 'roleless', { role: null, priority: 4 });
+    const caller = await connect(t, f.root, a, undefined, 'legacy');
+    const expected = roles.length ? 'roleless' : 'named';
+    for (const result of [await f.cli(a, 'task', 'next'), await caller('shift_tasks_next', {})]) {
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.task.id, expected);
+      assert.equal(result.selection.action, 'claim');
+    }
+  }
 });

@@ -536,7 +536,7 @@ export function authorizeTaskOperation(profile, argument, { directTaskClaim = fa
   if (action === 'finish') return profile.acceptance?.technicalAcceptance === 'current-holder' &&
     typeof task?.assignment?.holder?.sessionUuid === 'string' &&
     task.assignment.holder.sessionUuid.toLowerCase() === actor.sessionUuid;
-  if (action === 'technical_review') return isManualReviewer(profile, actor.sessionUuid);
+  if (action === 'technical_review') return isManualReviewer(profile, actor.sessionUuid, argument.reviewerSeat);
   const roleRegistry = profile.roles || [];
   // The trusted caller distinguishes task operations from role-join continuation.
   // Store invokes this policy only after historical receipt replay.

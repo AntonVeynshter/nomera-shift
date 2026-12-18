@@ -321,7 +321,7 @@ test('post-release role advice preserves the vacant generation for a fresh claim
   assert.equal(fresh.assignment.renewalNumber, 0);
   check(await cli('task', 'show', taskId), fresh);
   check(await cli('role', 'next', '--role', roleId), fresh);
-  assert.equal(await cli('task', 'next', '--role', roleId), null);
+  check(await cli('task', 'next', '--role', roleId), fresh);
   for (const session of sessions) {
     check(await read(session, 'tasks_show', { taskId }), fresh);
     assert.equal((await read(session, 'tasks_next', { role: roleId })).task, null);
@@ -478,7 +478,7 @@ for (const era of ['legacy', 'modern']) {
         const definition = tools.find(tool => tool.name === 'shift_tasks_list');
         assert.equal(definition.inputSchema.additionalProperties, false);
         assert.deepEqual(Object.keys(definition.inputSchema.properties).sort(),
-          ['limit', 'literal', 'offset', 'resource', 'role', 'runId', 'snapshotId', 'state']);
+          ['compact', 'limit', 'literal', 'offset', 'resource', 'role', 'runId', 'snapshotId', 'state']);
         assert.deepEqual(definition.inputSchema.properties.state.enum, STATES);
         assert.equal(definition.inputSchema.properties.role.maxLength, 200);
         assert.equal(definition.inputSchema.properties.resource.maxLength, 128);
@@ -500,6 +500,8 @@ for (const era of ['legacy', 'modern']) {
             [{ offset: Number.MAX_SAFE_INTEGER + 1 }, 'MCP_INPUT_INVALID'],
             [{ limit: 0 }, 'MCP_INPUT_INVALID'],
             [{ limit: 101 }, 'MCP_INPUT_INVALID'],
+            [{ compact: 'true' }, 'MCP_INPUT_INVALID'],
+            [{ all: true }, 'MCP_INPUT_INVALID'],
             [{ snapshotId: '' }, 'MCP_INPUT_INVALID'],
             [{ project: f.projectRoot }, 'MCP_INPUT_INVALID'],
             [{ actor: ACTOR }, 'MCP_INPUT_INVALID'],
@@ -514,6 +516,13 @@ for (const era of ['legacy', 'modern']) {
         assert.ok(first.returned > 0 && first.returned < state.source.tasks.size);
         const replay = await query();
         assert.deepEqual(replay.payload, first);
+        const compact = (await query({ compact: true, limit: 100 })).payload;
+        assert.deepEqual(compact.columns, ['id', 'state', 'revision']);
+        assert.equal(compact.snapshotId, first.snapshotId);
+        assert.ok(compact.returned > first.returned);
+        assert.deepEqual(compact.tasks, [...state.source.tasks.keys()].sort().slice(0, compact.returned)
+          .map(id => { const { task } = state.source.tasks.get(id); return [id, task.state, task.revision]; }));
+        assert.equal(JSON.stringify(compact).includes(PRIVATE_MARKER), false);
 
         const escapedId = 'task-id-' + 'Q"\\'.repeat(100) + '-x';
         assert.equal(Buffer.byteLength(JSON.stringify(escapedId), 'utf8'), 512);

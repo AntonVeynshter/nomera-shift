@@ -165,6 +165,7 @@ for (const uppercase of [false, true]) {
     assert.ok(Date.parse(current.assignment.renewedAt) >= renewed.startedAt);
     assert.ok(Date.parse(current.assignment.renewedAt) <= renewed.endedAt);
     assert.deepEqual(current, { ...original,
+      nextUpdate: { source: 'progress', at: current.assignment.renewedAt, excerpt: 'The same holder records progress.' },
       updatedAt: current.updatedAt, assignment: { ...original.assignment,
         renewalNumber: original.assignment.renewalNumber + 1,
         progress: 'The same holder records progress.', evidence: 'fixture://imported-holder-cli/progress',

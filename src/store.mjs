@@ -1,3 +1,4 @@
+import { recordNextUpdate } from './next-update.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { createSqliteClient } from './sqlite-client.mjs';
 import { validateTechnicalReviewEvent, resolveTechnicalReviewEvent } from './technical-review-binding.mjs';
@@ -11,7 +12,7 @@ import { isRoleId, roleRank, holderUuid, canRecordContinuation, hasRevisionRoom,
 import { normalizeRolePolicyDelta, normalizeRolePolicyHeader, assertRolePolicyRevision, assertRolePolicyUpdateAuthority, planRolePolicyUpdate, planRolePolicyDelta, rolePolicyAdmission } from './role-policy.mjs';
 import { captureProjectOwnerRequest, authorizeProjectOwnerRequest, projectOwnerCommitDeadline, bindProjectOwnerAdministrativeContext, clearProjectOwnerAdministrativeContext } from './project-owner-store.mjs';
 import { captureProjectOwnerPolicyRequest, planProjectOwnerPolicyUpdate } from './project-owner-policy.mjs';
-import { assertManualCriterion, isManualCriterion, independentReviewPolicy, assertIndependentReviewer, pinIndependentReviewSubject } from './manual-review-policy.mjs';
+import { assertManualCriterion, isManualCriterion, independentReviewPolicy, assertIndependentReviewer, pinIndependentReviewSubject, manualReviewerRoles, liveReviewerSeat } from './manual-review-policy.mjs';
 
 export class StoreError extends Error {
   constructor(code, message, details = {}) {
@@ -135,9 +136,14 @@ export function openStore(options = {}) {
 }
 
 /** Read one existing authority without initialization or a mutable store handle. */
-export function readTaskInventory(options = {}, page = {}, { metadataOnly = false } = {}) {
+export function readTaskInventory(options = {}, page = {}, { metadataOnly = false, all = false } = {}) {
   if (typeof metadataOnly !== 'boolean') fail('INVALID_INPUT', 'metadataOnly must be a boolean.');
   const normalized = normalizeSqliteInventoryPage(page);
+  if (typeof all !== 'boolean' || (all && (!metadataOnly || normalized.offset !== 0 || page.limit !== undefined))) {
+    fail('INVALID_INPUT', 'A complete inventory requires metadata only and no pagination.');
+  }
+  // Keep the normal 1..100 admission rule for pages. Read the export in one transaction.
+  if (all) normalized.all = true;
   return createStore(options, metadataOnly ? 'inventory-metadata' : 'inventory').readInventory(normalized);
 }
 
@@ -223,6 +229,7 @@ function createStore(options = {}, snapshotOnly = false) {
   // Supplied only by the selected trusted setup composition, never tool operands.
   const ownerBootstrap = projectOwnerBootstrap === undefined ? undefined
     : JSON.parse(canonicalJSON(projectOwnerBootstrap));
+  const reviewRoles = manualReviewerRoles(options.manualReviewerRoleIds);
   const roleCapacities = new Map();
   const roleRanking = new Map();
   const roleLeases = new Map();
@@ -407,13 +414,17 @@ function createStore(options = {}, snapshotOnly = false) {
     return activeView.rolePolicy.header === null ? roleRanking.get(roleId) : currentRoleDefinition(roleId);
   }
 
+  function missingProfileRole(roleId) {
+    return roleCapacities.size > 0 && !roleCapacities.has(roleId);
+  }
+
   function configuredTaskRole(value) {
     const roleId = taskRoleId(value);
     if (activeView.rolePolicy.header !== null) {
       if (currentRoleDefinition(roleId) === null) {
         fail('ROLE_NOT_CONFIGURED', "The task's role is not in the current project registry.", { field: 'role' });
       }
-    } else if (roleCapacities.size > 0 && !roleCapacities.has(roleId)) {
+    } else if (missingProfileRole(roleId)) {
       fail('ROLE_NOT_FOUND', "The task's role is not in the project registry.", { field: 'role' });
     }
     return roleId;
@@ -682,8 +693,33 @@ function createStore(options = {}, snapshotOnly = false) {
     }
   }
 
+  function requireReviewerSeat(target, actor) {
+    const id = holderSessionUuid(target.assignment?.holder);
+    if (!id || id === actor.sessionUuid.toLowerCase()) {
+      fail('NOT_AUTHORIZED', 'A role-based review requires a separate known holder.');
+    }
+    const now = serverNow();
+    for (const roleId of reviewRoles) {
+      const role = activeView.rolePolicy.header !== null ? currentRoleDefinition(roleId)
+        : roleCapacities.has(roleId) ? { id: roleId, scope: roleResources.has(roleId) ? 'resource' : 'project',
+          resource: roleResources.get(roleId) } : null;
+      if (!role) continue;
+      for (const { task } of roleTaskRows(roleId)) {
+        const seat = liveReviewerSeat(task, role, now);
+        if (!seat || seat.sessionUuid !== actor.sessionUuid.toLowerCase()) continue;
+        // Pin both the seat row and its expiry through the actual SQLite commit.
+        readTask(task.id, false);
+        activeView.reviewerSeat = { role: roleId, sessionUuid: seat.sessionUuid, expiresMs: seat.expiresMs };
+        return;
+      }
+    }
+    fail('NOT_AUTHORIZED', 'No live assignment in an authorized reviewer role.');
+  }
+
   function allowed(action, task, input, actor, explicit = false, ownerAuthorization) {
-    const answer = hookResult(authorize, { action, task, input, actor, projectId }, ownerAuthorization);
+    if (action === 'technical_review' && reviewRoles) requireReviewerSeat(task, actor);
+    const answer = hookResult(authorize, { action, task, input, actor, projectId,
+      ...(activeView.reviewerSeat && { reviewerSeat: activeView.reviewerSeat }) }, ownerAuthorization);
     if (answer === false || (explicit && answer !== true)) fail('NOT_AUTHORIZED', 'The project profile did not authorize this action.', { action });
   }
 
@@ -989,7 +1025,8 @@ function createStore(options = {}, snapshotOnly = false) {
 
   function matchesCandidateFilters(task, filters) {
     return (!filters.role || task.role === filters.role)
-      && (!filters.resource || task.resource === filters.resource);
+      && (!filters.resource || task.resource === filters.resource)
+      && task.id !== filters.skip;
   }
 
   function orderedCandidates(filters = {}) {
@@ -1041,6 +1078,88 @@ function createStore(options = {}, snapshotOnly = false) {
       return { ...readTask(task.id), selectionReason: criticalityReason + `priority=${task.priority}; created_at/id_tiebreak; dependencies=${dependenciesReady ? 'completed' : 'pending_existing_run_reconciliation'}; resource=${task.resource == null ? 'none' : 'available_for_this_task'}; ${action}_required` };
     }
     return null;
+  }
+
+  // Personal advice is distinct from the claim/takeover selector used by
+  // role join and takeover enumeration. All rankings share one read and clock.
+  function personalNext(filters, t) {
+    const actor = actorOf(filters.actor);
+    const focus = filters.focusTaskIds;
+    if (focus !== undefined && (!Array.isArray(focus) ||
+        !Array.from(focus).every(id => typeof id === 'string' && id.trim() && id.length <= 200))) {
+      fail('INVALID_INPUT', 'policy.focusTaskIds must contain valid task IDs.');
+    }
+    const scope = focus === undefined ? null : new Set(focus);
+    const ordered = orderedCandidates();
+    const roles = new Set(), own = [], queue = [], skipped = {};
+    let hasAssignment = false;
+    let firstSkipped;
+    function omit(task, reason) {
+      skipped[reason] = (skipped[reason] ?? 0) + 1;
+      firstSkipped ??= { id: task.id, reason };
+    }
+    for (const task of ordered) {
+      const lease = roleAssignmentState(task, t);
+      const mine = lease.state === 'live' && lease.sessionUuid === actor.sessionUuid;
+      if (mine && task.assignment.generation === task.assignmentGeneration) {
+        hasAssignment = true;
+        if (task.role) roles.add(task.role);
+      }
+      if (!matchesCandidateFilters(task, filters) || (scope && !scope.has(task.id))) {
+        if (mine) omit(task, task.id === filters.skip ? 'skipped' : 'outsideScope');
+        continue;
+      }
+      if (!mine) {
+        if (lease.state === 'unassigned' || lease.state === 'expired') queue.push(task);
+        else if (holderSessionUuid(task.assignment?.holder) === actor.sessionUuid) omit(task, 'unknownLease');
+        continue;
+      }
+      if (!canRecordContinuation(task)) omit(task, 'invalidFence');
+      else if (task.blocker || task.state === 'blocked') omit(task, 'blocked');
+      else if (hasUnreconciledRun(task)) omit(task, 'inspectRun');
+      else if (task.state === 'waiting') omit(task, 'waiting');
+      else if (!dependenciesComplete(task)) omit(task, 'dependencies');
+      else if (resourceOccupant(task, t)) omit(task, 'resourceBusy');
+      else own.push(task);
+    }
+    const answer = (task, action, basis) => ({ task, selection: { action, basis,
+      ...(firstSkipped && { skipped, firstSkipped }) } });
+    if (own.length) {
+      // Prefer a fresh checkpoint over an older assignment at equal priority.
+      own.sort((a, b) => roleRank(effectiveRoleRanking(a.role)) - roleRank(effectiveRoleRanking(b.role))
+        || a.priority - b.priority || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+      const task = readTask(own[0].id);
+      for (const other of own.slice(1)) omit(other, 'lowerRank');
+      return answer({ ...task, selectionReason: 'own_live_assignment; priority=' + task.priority +
+        '; continue_without_claim' }, 'continue', 'assigned');
+    }
+    // Keep stale work out of a busy agent's automatic queue, including
+    // other work streams in the same role. Explicit takeover discovery and
+    // selectors remain available. Within each tier keep the Store ordering.
+    const same = task => roles.has(task.role);
+    const explicit = filters.role !== undefined || filters.resource !== undefined || scope !== null;
+    const tiers = [[], [], [], []];
+    for (const task of queue) {
+      const expired = task.assignment !== null;
+      // A removed profile role precludes a fresh claim. Existing assignments
+      // retain their own rules, and a durable catalogue supersedes the profile.
+      if (!expired && task.role !== null && activeView.rolePolicy.header === null && missingProfileRole(task.role)) {
+        omit(task, 'roleNotFound');
+        continue;
+      }
+      if (expired && hasAssignment && !explicit) {
+        omit(task, 'expiredOutsideFocus');
+        continue;
+      }
+      tiers[(same(task) ? 0 : 2) + Number(expired)].push(task);
+    }
+    for (const tier of tiers) {
+      if (!tier.length) continue;
+      const task = nextTaskInView(filters, t, tier);
+      if (task) return answer(task, task.assignment ? 'takeover' : 'claim',
+        same(task) ? 'heldRole' : scope ? 'focus' : 'queue');
+    }
+    return answer(null, 'none', 'noEligibleWork');
   }
 
   function getRoleContext(roleIds, filters = {}) {
@@ -1346,6 +1465,7 @@ function createStore(options = {}, snapshotOnly = false) {
         }
       }
       task.updatedAt = iso(t);
+      recordNextUpdate(task, before, operation, changeInput, details, task.updatedAt);
       const eventSeq = renewing ? null : activeView.ledger.seq + 1;
       if (!renewing && !Number.isSafeInteger(eventSeq)) fail('EVENT_SEQUENCE_EXHAUSTED', 'The event sequence exceeded the safe range.');
       const event = renewing ? null : {
@@ -1390,6 +1510,9 @@ function createStore(options = {}, snapshotOnly = false) {
           ? { validUntilMs: assignmentExpiryMs(before.assignment) } : {}),
         ...(operation === 'takeover' ? { takeoverExpiryMs: assignmentExpiryMs(before.assignment) } : {}),
       };
+      if (activeView.reviewerSeat) {
+        commitInput.validUntilMs = Math.min(commitInput.validUntilMs ?? Infinity, activeView.reviewerSeat.expiresMs);
+      }
       if (owner !== null) {
         commitInput.validUntilMs = projectOwnerCommitDeadline({
           authorization: owner, currentValidUntilMs: commitInput.validUntilMs,
@@ -1901,7 +2024,9 @@ function createStore(options = {}, snapshotOnly = false) {
       // An explicit empty selector is not an omitted one.
       if (filters.role !== undefined) text(filters.role, 'role', 200);
       if (filters.resource !== undefined) text(filters.resource, 'resource', 200);
-      return observeCollectionResult(withView(() => nextTaskInView(filters, serverNow())));
+      if (filters.skip !== undefined) text(filters.skip, 'skip', 200);
+      return observeCollectionResult(withView(() => filters.personal === true
+        ? personalNext(filters, serverNow()) : nextTaskInView(filters, serverNow())));
     },
 
     getRoleContext(...args) { return observeCollectionResult(getRoleContext(...args)); },
@@ -2267,7 +2392,8 @@ function createStore(options = {}, snapshotOnly = false) {
         }
         const rationale = text(data.rationale, 'rationale');
         const artifactRef = text(data.artifactRef, 'artifactRef');
-        const inspected = hookResult(inspectReviewEvidence, { task, actor: c.actor, input: data });
+        const inspected = hookResult(inspectReviewEvidence, { task, actor: c.actor, input: data,
+          ...(activeView.reviewerSeat && { reviewerSeat: activeView.reviewerSeat }) });
         const artifact = pinnedReviewArtifact(inspected, artifactRef);
         const subject = pinIndependentReviewSubject(task.acceptance.criterion, inspected?.subject);
         const record = {
@@ -2298,7 +2424,8 @@ function createStore(options = {}, snapshotOnly = false) {
           (typeof verification?.ref === 'string' && verification.ref.startsWith('review:'))
           ? resolveTechnicalReview(task, verification) : {};
         if (!verification || typeof verification !== 'object' || Array.isArray(verification)
-          || hookResult(verifyEvidence, { task, actor: c.actor, verification, ...reviewContext }) !== true) {
+          || hookResult(verifyEvidence, { task, actor: c.actor, verification, ...reviewContext,
+            ...(activeView.reviewerSeat && { reviewerSeat: activeView.reviewerSeat }) }) !== true) {
           fail('EVIDENCE_UNVERIFIED', 'A trusted verifier must establish the task criterion and evidence.');
         }
         delete task.assignment.preparation;

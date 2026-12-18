@@ -90,10 +90,10 @@ function observeAgreedDeployment(profile, criterion, runtime) {
 
 // The store calls this after replay, admission and expected-revision checks.
 // This pins evidence bytes; the admitted reviewer's judgment is a separate input.
-export function inspectTaskReviewEvidence(profile, { task, actor, input }) {
+export function inspectTaskReviewEvidence(profile, { task, actor, input, reviewerSeat }) {
   requireValue(isManualCriterion(task?.acceptance?.criterion),
     'UNSUPPORTED_CRITERION', 'Technical review requires a stored manual or textual criterion.');
-  requireValue(isManualReviewer(profile, actor?.sessionUuid),
+  requireValue(isManualReviewer(profile, actor?.sessionUuid, reviewerSeat),
     'NOT_AUTHORIZED', 'The project profile did not admit this technical reviewer.');
   assertManualCriterion(task.acceptance.criterion);
   const policy = assertIndependentReviewer(task.acceptance.criterion, actor?.sessionUuid);
@@ -133,7 +133,7 @@ export function verifyTaskCriterion(profile, task, actor, { now = () => new Date
   return record;
 }
 
-function validateManualReview(profile, { task, actor, verification, reviewRecord, reviewedTask }, runtime) {
+function validateManualReview(profile, { task, actor, verification, reviewRecord, reviewedTask, reviewerSeat }, runtime) {
   requireHolder(task, actor);
   // Only the store-resolved receipt is authoritative. Never use a record from
   // verification input or the current task's mutable review projection.
@@ -144,7 +144,7 @@ function validateManualReview(profile, { task, actor, verification, reviewRecord
   'VERIFICATION_RECORD_INVALID', 'A store-resolved technical review receipt is required.');
   requireValue(record.decision === 'accepted',
     'EVIDENCE_UNVERIFIED', 'A rejected technical review cannot establish the task criterion.');
-  requireValue(isManualReviewer(profile, record.reviewer?.sessionUuid),
+  requireValue(isManualReviewer(profile, record.reviewer?.sessionUuid, reviewerSeat),
     'NOT_AUTHORIZED', 'The loaded project policy does not admit the recorded technical reviewer.');
   assertManualCriterion(task.acceptance.criterion);
   assertIndependentReviewer(task.acceptance.criterion, record.reviewer?.sessionUuid);
@@ -193,11 +193,11 @@ function validateManualReview(profile, { task, actor, verification, reviewRecord
   return true;
 }
 
-export function validateTaskVerification(profile, { task, actor, verification, reviewRecord, reviewedTask }, options = {}) {
+export function validateTaskVerification(profile, { task, actor, verification, reviewRecord, reviewedTask, reviewerSeat }, options = {}) {
   const runtime = { operationContext: createExecutionContext(options) };
   requireExecutionBudget(runtime.operationContext);
   if (isManualCriterion(task?.acceptance?.criterion)) {
-    return validateManualReview(profile, { task, actor, verification, reviewRecord, reviewedTask }, runtime);
+    return validateManualReview(profile, { task, actor, verification, reviewRecord, reviewedTask, reviewerSeat }, runtime);
   }
   if (task?.acceptance?.criterion?.type !== 'deployment-manifest') {
     return validateRecordedVerification(profile, { task, actor, verification }, runtime);

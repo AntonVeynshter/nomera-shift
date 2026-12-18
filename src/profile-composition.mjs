@@ -76,6 +76,7 @@ const services = Object.freeze({
         rolePolicyAuthorityRoleIds: roles.rolePolicyAuthorityRoleIds } };
       if (capability === 'task') {
         const ids = phase(() => (manualReviewModule ??= require('./manual-review-policy.mjs')).normalizeManualReviewerSessionIds(loaded.acceptance?.manualReviewerSessionIds));
+        manualReviewModule.manualReviewerRoles(loaded.acceptance?.manualReviewerRoleIds);
         if (loaded.acceptance?.manualReviewerSessionIds !== undefined)
           loaded = { ...loaded, acceptance: { ...loaded.acceptance, manualReviewerSessionIds: ids } };
       }
@@ -109,5 +110,7 @@ export function initializeSourceProject(projectPath, options = {}, runtime) {
 // bounded batch; a constructor may invoke it before a Store handle exists.
 export function taskStoreOptions(profile) {
   return { ...foundation.taskStoreOptions(profile),
+    ...(profile.acceptance?.manualReviewerRoleIds !== undefined &&
+      { manualReviewerRoleIds: profile.acceptance.manualReviewerRoleIds }),
     cleanupDetails: options => require('./detail-retention.mjs').cleanupDetails(profile, options) };
 }

@@ -86,7 +86,7 @@ separate per-call `outcomeContext` option. Read methods do not claim or renew wo
 | `editTask(id, changes, ctx, options)` | Supported task fields; role/resource changes also fence ownership. Material edits invalidate affected acceptance. |
 | `cancelTask(id, { reason }, ctx, options)` | Records `cancelled` with reason `not_relevant`; preserves a live or unknown operation and its custody. |
 | `reopenTask(id, { reason, nextAction? }, ctx, options)` | Reopens completed, cancelled or author-wait work, advancing the ownership generation and retiring previous acceptance. |
-| `nextTask(filters)` | Advisory dependency/resource-aware selection; never assigns work. |
+| `nextTask(filters)` | Advisory dependency and resource selection. The default returns a task or null. With `personal: true` and a trusted `actor`, returns `{ task, selection }` for [personal recommendations](agent-guide.md#personal-recommendations). Optional `skip` and `focusTaskIds` filter the personal queue. |
 | `claimTask(id, input, ctx, options)` | New assignment, or explicit `continueExisting: true` for a live assignment of the same holder. Continuation does not extend its lease. |
 | `renewTask(id, { progress, evidence, nextAction? }, ctx, options)` | Eventless checkpoint and lease replacement, guarded by the original renewal counter. |
 | `releaseTask(id, { reason, nextAction, evidence? }, ctx, options)` | Live holder or scoped coordinator releases ownership. No run is required. Only for a named, expired last assignment on an active task, a scoped coordinator may settle a pending run in the same event. The trusted adapter passes `options.releaseInspection` separately from the request and `verifyInspection` must confirm completion or failure of that run. Other pending runs retain custody. |
@@ -742,7 +742,7 @@ that the adapter fulfills those requirements. See the
 
 ## Read all tasks from one existing authority
 
-`readTaskInventory(options, page = {}, { metadataOnly = false } = {})` is a
+`readTaskInventory(options, page = {}, { metadataOnly = false, all = false } = {})` is a
 synchronous export from [Store](../src/store.mjs). It opens one existing authority
 read-only, closes that handle after the read, and neither initializes storage nor
 runs automatic cleanup. An absent, unreadable, foreign or failing authority is
@@ -766,7 +766,7 @@ while (offset !== null) {
 ```
 
 Page normalization occurs before opening storage. Only these page fields are
-accepted; `metadataOnly` belongs in the third argument and must be boolean:
+accepted. The boolean options `metadataOnly` and `all` belong in the third argument.
 
 | Page field | Meaning and bounds |
 |---|---|
@@ -803,13 +803,21 @@ include every supported state with zero where absent. An offset equal to total
 is an empty final page; an offset beyond total is refused.
 
 Full mode hydrates only the selected complete tasks, including their stored
-comment/run-history bodies and extension fields. Metadata mode uses the indexed
+comment/run-history bodies and extension fields. Paged metadata uses the indexed
 projection of identity/revision/title/state, role/resource/priority/timestamps,
 assignment/generation/renewal fields, dependencies, blocker/next action and
 current run ID/state. It omits comment and historical-run bodies. With a run
 filter, it also supplies `runMatches[taskId]` as `current`, `history` or
 `current-and-history`. Page size is a record bound, not an aggregate transport
 byte limit.
+
+To get a compact overview of every matching task in one transaction, call
+`readTaskInventory(options, { state: 'open' }, { metadataOnly: true, all: true })`.
+Pass `{}` as the second argument to include every state. Omit `limit` and
+start at offset zero. Each task contains only `id`, `projectId`, `state` and
+`revision`. The usual filters, snapshot checks and run matches still apply.
+The result has `returned === total` and `nextOffset === null`. It holds all
+selected rows in memory. Use paged reads to bound memory on large projects.
 
 Inventory is not eligibility selection: assigned, blocked and terminal cards
 remain when their fields match the query. It observes one configured authority,
@@ -842,8 +850,8 @@ Receipt deletion, incremental reclamation and maintenance-phase writes do not
 themselves advance this ledger. Wall-clock passage alone is not a token input
 and the token does not freeze lease eligibility.
 
-The filters participate in token identity; offset, limit and `metadataOnly` do
-not. Keep the same filters and projection choice while collecting a logical
+The snapshot token depends on the filters and is independent of offset, limit,
+`metadataOnly` and `all`. Keep the same filters and projection choice while collecting a logical
 inventory, and advance contiguous offsets even if changing page size.
 Path spelling or another identity input can change the token. The response omits
 the configured database path and native revision wrapper.

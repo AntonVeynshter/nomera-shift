@@ -262,7 +262,7 @@ function inventoryWhere(filter, error) {
  * Full readers hydrate only selected records. Compact lists use the existing
  * metadata and run-membership projection without historical bodies.
  */
-export function readInventoryPage(db, { filter = {}, offset = 0, limit = 25, metadataOnly = false } = {}, { error = fail, checkBudget = CHECK_BUDGET, beforeQuery = checkBudget, readMetadata } = {}) {
+export function readInventoryPage(db, { filter = {}, offset = 0, limit = 25, metadataOnly = false, all = false } = {}, { error = fail, checkBudget = CHECK_BUDGET, beforeQuery = checkBudget, readMetadata } = {}) {
   checkBudget();
   requireProjection(db, { error, checkBudget, beforeQuery, readMetadata });
   const where = inventoryWhere(filter, error);
@@ -292,19 +292,22 @@ export function readInventoryPage(db, { filter = {}, offset = 0, limit = 25, met
     const rows = db.prepare(`
       SELECT p.metadata_json${runColumns} FROM task_meta p ${runJoin} ${where.sql}
       ORDER BY p.order_key LIMIT ? OFFSET ?
-    `).all(...(selectedRun === null ? [] : [selectedRun]), ...where.parameters, limit, offset);
-    const tasks = rows.map(row => {
+    `).iterate(...(selectedRun === null ? [] : [selectedRun]), ...where.parameters, all ? total : limit, offset);
+    const tasks = [];
+    const runMatches = selectedRun === null ? undefined : Object.create(null);
+    for (const row of rows) {
       checkBudget();
-      return JSON.parse(row.metadata_json);
-    });
-    const runMatches = selectedRun === null ? undefined : Object.fromEntries(rows.map((row, index) => {
-      checkBudget();
-      const match = row.current_member && row.history_member ? 'current-and-history'
+      const task = JSON.parse(row.metadata_json);
+      // A full compact scan only retains fields needed for validation and output.
+      if (all) {
+        const { id, projectId, state, revision } = task;
+        tasks.push({ id, projectId, state, revision });
+      } else tasks.push(task);
+      if (runMatches) runMatches[task.id] = row.current_member && row.history_member ? 'current-and-history'
         : row.current_member ? 'current' : row.history_member ? 'history' : null;
-      return [tasks[index].id, match];
-    }));
+    }
     return { tasks, total, sourceTotal, countsByState,
-      ...(runMatches === undefined ? {} : { runMatches }) };
+      ...(runMatches === undefined ? {} : { runMatches: { ...runMatches } }) };
   }
   beforeQuery();
   const selected = db.prepare(`

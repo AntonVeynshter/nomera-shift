@@ -58,11 +58,11 @@ async function call(f, args = [], { failClose = true, corruptResult } = {}) {
       readRoleContext() { assert.fail('Task list must not read role context.'); },
       launch() { assert.fail('Task list must not launch an operation.'); },
       inspect() { assert.fail('Task list must not inspect an operation.'); },
-      readTaskInventory(options, page) {
+      readTaskInventory(options, page, settings) {
         seen.reads++;
         seen.page = structuredClone(page);
         try {
-          const value = readTaskInventory(options, page, { metadataOnly: true });
+          const value = readTaskInventory(options, page, { metadataOnly: true, ...settings });
           seen.known = structuredClone(value);
           return value;
         } catch (error) {
@@ -79,8 +79,11 @@ async function call(f, args = [], { failClose = true, corruptResult } = {}) {
   } finally { DatabaseSync.prototype.close = actualClose; }
   assert.deepEqual([seen.reads, seen.closes], [1, 1]);
   assert.ok(result.output.endsWith('\n'));
-  assert.ok(Buffer.byteLength(result.output, 'utf8') <= 2048, result.output);
-  return { ...result, value: JSON.parse(result.output), seen };
+  const lines = result.output.trimEnd().split('\n');
+  if (!args.includes('--compact')) assert.equal(lines.length, 1);
+  for (const line of lines) assert.ok(Buffer.byteLength(line + '\n') <= 2048);
+  const [value, ...rows] = lines.map(line => JSON.parse(line));
+  return { ...result, value, rows, seen };
 }
 
 function failedClose(result) {
@@ -105,6 +108,16 @@ function pageIdentity(result) {
   assert.deepEqual(page.tasks.map(task => [task.id, task.revision, task.state]),
     known.tasks.slice(0, page.returned).map(task => [task.id, task.revision, task.state]));
 }
+
+test('compact output retains all rows and marks a failed close on the header', async t => {
+  const f = fixture(t, { count: 14, dense: true }), before = snapshot(f);
+  const result = await call(f, ['--compact', '--all']);
+  failedClose(result);
+  assert.equal(result.value.returned, 14);
+  assert.equal(result.value.nextOffset, null);
+  assert.deepEqual(result.rows, result.seen.known.tasks.map(task => [task.id, task.state, task.revision]));
+  unchanged(f, before);
+});
 
 test('completed real task inventory survives a sole helper close failure', async t => {
   const f = fixture(t), before = snapshot(f);

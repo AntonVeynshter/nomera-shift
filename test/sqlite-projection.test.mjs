@@ -544,6 +544,7 @@ for (const [operation, input, wrongActorCode] of [
         expected.assignment = null;
         expected.assignmentGeneration = 2;
         expected.nextAction = input.nextAction;
+        expected.nextUpdate = null;
       }
       assert.deepEqual(current, expected,
         'Only this action changes the lease or fence; original holder bytes, run and history are retained.');

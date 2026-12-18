@@ -126,7 +126,7 @@ test('native release without a run opens the task and commits its generation and
   assert.equal(released.revision, before.revision + 1);
   assert.equal(released.nextAction, input.nextAction);
   assert.equal(released.updatedAt, new Date(f.now()).toISOString());
-  assert.deepEqual(retainedFields(released), retainedFields(before));
+  assert.deepEqual(retainedFields(released), { ...retainedFields(before), nextUpdate: null });
   assert.deepEqual({ input, ctx }, originalIntent);
   const events = f.store.events({ limit: 1000 }).items;
   assert.deepEqual(events.slice(0, -1), beforeEvents);

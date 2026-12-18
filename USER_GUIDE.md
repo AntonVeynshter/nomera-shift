@@ -113,7 +113,8 @@ For an existing project, use the CLI and identity supplied by its administrator.
 | Who covers testing? | `role list`, then `role show ROLE` and `brief --role ROLE` | Role instructions, assignments, expiry and the queue. Confirm actual activity separately. |
 | Where did this task stop? | `brief --task ID`, then `task show ID` | Progress, next action, questions, operation ID and evidence. |
 | Why is delivery waiting? | `blockers --task ID` | Follow each path to its cause, responsible holder and action. Check shared resources and pending runs. |
-| What can move in parallel? | `blockers`, then `task next` | Check candidate eligibility and project permissions before claiming. |
+| What can move in parallel? | `blockers`, then `task next --skip ID` with your identity | Use the blocked task ID. Check `selection.action`. Continue existing work directly. Claim or take over a new assignment only after checking its conditions. |
+| How do I scan the queue? | `task list --compact --limit 100` or `task list --compact --all` | Read the JSON Lines header, then one row per task with its full ID, state and revision. Use the same filters as for ordinary pages. |
 | Which task had that run? | `task list --run-id RUN_ID` | Check whether the match is current or historical. `task list --literal TEXT` searches IDs and titles with case preserved. |
 | Which decisions need me? | `task list --state awaiting_author` | Inspect each criterion and evidence. Check questions on active tasks and the project's configured owner channel too. |
 
@@ -150,7 +151,7 @@ Each interval has a fixed journal boundary, `through`. Current lease observation
 
 ## When a session disappears
 
-Start with the exact task. Check the current holder, lease, operation, progress source and latest evidence. An earlier plan can survive a reopen or transfer. Compare it with the current criterion and recent history before using it. A brief looks back up to 2,048 task events. A `progress.historyGap` calls for a history check.
+Start with the exact task. Check the current holder, lease, operation, progress source and latest evidence. A handoff can preserve an old instruction. Look for `nextUpdate` next to `next` or `nextAction`. Check its time, source and excerpt before repeating work. For example, if the instruction says to build and the update reports a successful build, inspect the existing result first. A note alone cannot establish that the check passed. When the plan changes, record the new step with `task renew --next` along with progress and evidence. A brief looks back up to 2,048 task events. A `progress.historyGap` calls for a history check.
 
 | Situation | Safe next step |
 | --- | --- |
@@ -165,7 +166,8 @@ Start with the exact task. Check the current holder, lease, operation, progress 
 | Symptom | What to do |
 | --- | --- |
 | CLI does not recognize `brief` | Inspect `--help` on the actual entry. Use `task list` and `task show ID` on older versions. |
-| `task next` has no suggestion | Check filters, role capacity, dependencies, leases and pending operations. The project may still have work. |
+| `task next` has no suggestion | Read `selection.skipped`, check your assigned work and project focus, then inspect `brief --takeovers` for relevant expired work. |
+| No independent reviewer | Check `brief --task ID` for `reviewers.live`. Ask the coordinator to assign an eligible reviewer if no one has a current assignment. |
 | Verification fails | Check the agreed path, bytes, encoding and trailing newline. Preserve the agreed hash. |
 | `finish` is refused | Check current ownership, questions, dependencies, run state, changed evidence and reviewer authority. Read the exact refusal. |
 | A response looks incomplete | Follow the [continuation rules](AGENTS.md#read-the-rest) before concluding that data is absent. |

@@ -26,7 +26,7 @@ node "$NOMERA_SHIFT_BIN" --version
 node "$NOMERA_SHIFT_BIN" task next --project "$PROJECT" --agent-id "$SESSION" --agent "$AGENT"
 ```
 
-Record the returned version with real work evidence. `next` is a read, not a reservation. It returns an eligible unassigned task and `selectionReason`, or no candidate. Named-resource exclusion applies within this project's store; it is not a measurement of every external workload.
+Record the returned version with real work evidence. `task next` reads the queue without reserving anything. With an identity, check [personal recommendations](#personal-recommendations) and the returned `selection.action` before acting. A continuation uses the existing assignment. Check the actual host before using an exclusive resource.
 
 `init` creates a new ordinary project's configuration and its SQLite authority at `.nomera-shift/coordination.sqlite`. The explicit `init --source-only` variant creates only its source profile. Reads and commands that act on an existing task require that authority to exist. If it is missing, they return an error without replacing it with an empty store. During recovery, preserve the original project and locate or restore its existing authority under project policy; a missing authority does not mean there is no pending work.
 
@@ -39,7 +39,18 @@ node "$NOMERA_SHIFT_BIN" task list --project "$PROJECT" --offset "$NEXT_OFFSET" 
 
 The `task-list` response preserves `projectId`, opaque `authorityId`, `snapshotId`, `total` and `countsByState`. Tasks are ordered by ID. `--limit` defaults to 25 and accepts 1 through 100; the byte budget can return fewer whole rows. Copy the actual `nextOffset` and `snapshotId` into the next call. These offsets count task rows. Stop at a null continuation. A positive offset requires its original snapshot token; on `INVENTORY_SNAPSHOT_CHANGED`, discard the collected pages and start again at offset zero.
 
-Each row preserves its complete `id`, `revision` and `state`. `titlePreview` contains at most 256 UTF-8 bytes, and `titleTruncated` marks shortening; read the selected full card with `task show`. Successful pages fit within 2048 UTF-8 bytes including the final newline and stay inline. Listing reads the existing authority without initializing it, claiming work or renewing an assignment.
+Each ordinary row preserves its complete `id`, `revision` and `state`. `titlePreview` contains at most 256 UTF-8 bytes, and `titleTruncated` marks shortening; read the selected full card with `task show`. Ordinary pages fit within 2048 UTF-8 bytes including the final newline and stay inline. Listing reads the existing authority without initializing it, claiming work or renewing an assignment.
+
+For an overview, use the compact CLI format. The first command requests 100 tasks. The second reads every matching task in one SQLite snapshot. Omit `--state open` to include all states.
+
+```sh
+node "$NOMERA_SHIFT_BIN" task list --project "$PROJECT" --compact --limit 100
+node "$NOMERA_SHIFT_BIN" task list --project "$PROJECT" --compact --all --state open
+```
+
+This opt-in format uses JSON Lines. Its first line contains the counts, snapshot, continuation and `columns`. Each subsequent line is a JSON array with the full ID, state and revision in that order. A run filter adds `runMatch`. Titles, comments and assignment data are omitted. Use `task show ID` to inspect a selected card.
+
+The 2048-byte bound applies to each line separately. Compact pages default to 100 and use the same filters and cursor as ordinary pages. With `--all`, omit both `--limit` and `--offset`. Check the exit status, header `ok` and line count against `returned` before using a captured list. An empty result has just the header.
 
 
 ### Find a known task or previous run
@@ -96,7 +107,24 @@ The full role detail keeps task history and productive occupancy separate:
 | `holders` and `availableSlots` | Distinct live holders of productive tasks and the role's remaining capacity. Productive states are `open`, `in_progress`, `waiting` and `blocked`; cancelled, completed and `awaiting_author` tasks occupy no productive seat. If coverage is unknown, `availableSlots` is `null`; incomplete observations do not establish a vacancy. |
 | `unassignedTasks` | Unassigned productive tasks. This count alone does not establish eligibility: dependencies, blockers, permissions and resource occupancy still apply. |
 
-For example, a role containing only cancelled tasks with known `run: null` can report a positive `activeTasks` count and `status: "no_work"` with no productive holder. That history does not call for another worker. Use `task next` or `role next` to find eligible work, then obtain a confirmed claim before starting. Assignment summaries do not establish observed agent activity or ownership of an external process. See [role bootstrap](roles-bootstrap.md) for coverage and selection rules.
+A role can retain cancelled tasks while reporting `status: "no_work"`. Read `selection.action` before acting. A live assignment alone does not establish activity or ownership of an external process. See [role bootstrap](roles-bootstrap.md) for role coverage.
+
+### Personal recommendations
+
+Supply your session identity to `task next`. It returns one recommendation without changing the board. The command checks your live assignments first. Blockers, incomplete prerequisites, resource conflicts, invalid assignment coordinates, active operations and recorded waits can prevent a continuation. Read `selection.skipped` for counts and `selection.firstSkipped` for one example. Inspect retained operations in `brief --me` and follow the existing run before considering a new launch.
+
+| Action | What to do |
+| --- | --- |
+| `continue` | Read the current checkpoint and continue on your existing assignment. |
+| `claim` | Confirm a conditional claim before working. |
+| `takeover` | Inspect the expired assignment and use the explicit takeover procedure if authorized. |
+| `none` | Inspect skipped work, filters and dependencies. Other work can remain. |
+
+When the profile lists roles, personal advice skips new claims for roles missing from that list. The count appears in `selection.skipped.roleNotFound`. You can still continue a ready task you already hold. A durable role catalogue takes precedence over the profile.
+
+Within each group, role criticality and task priority decide first. Equally ranked personal assignments favor the most recent update. If none are ready, the selector checks roles you currently hold before other roles. It checks free work before expired assignments in each group. While you hold a live assignment, automatic selection omits expired work unless an explicit role, resource or project focus narrows the search. Use `brief --takeovers` for separate discovery.
+
+Use `task next --skip ID` to ignore one task for one read. Filters `--role` and `--resource` combine. Administrators can set `policy.focusTaskIds` to an array of exact task IDs to limit personal recommendations, including continuations. An empty array pauses suggestions. Removing the field restores the whole queue. The text in `currentPriority` remains descriptive. Focus does not change claims, permissions, role join, takeover discovery or assignments. Without an identity the command selects only unassigned work.
 
 ## 2. Recover a lost reply
 
@@ -196,7 +224,17 @@ Copy the successful `verificationRef` into `EVIDENCE`. Verification reads and ha
 
 Do not use `request show` under a verify request ID as evidence that verification committed. A `REQUEST_NOT_FOUND` response after a failed verify is not evidence of a lost task mutation. Retain the successful verification response and its `verificationRef`.
 
-A manual criterion must contain nonblank text, or an object with `type: "manual"` and a nonblank string `description`; validation preserves the agreed bytes. For a textual or manual-object criterion, the existing project configuration must explicitly admit the reviewer in `acceptance.manualReviewerSessionIds`. The optional list accepts at most 256 UUID strings, normalizes their case, and rejects duplicates or malformed values. An absent or empty list denies review. Holder, coordinator, role and author membership do not imply this permission. An explicitly admitted holder may also be the reviewer; no distinct second agent is required. This is scoped authorization within the trusted local client, not separate identity authentication.
+### Review policy
+
+A manual criterion contains nonblank text or an object with `type: "manual"` and a nonblank `description`. The project administrator chooses the admission policy in the existing profile.
+
+- Set `acceptance.manualReviewerRoleIds` to the exact IDs of trusted reviewer roles, for example `["reviewer"]`. This replaces session grants, including old UUIDs. An empty array denies review. Only select roles whose assignments you control. A worker able to obtain one of those assignments can gain review permission for other work. A role name supplied by the caller grants nothing.
+- If the field is absent, `acceptance.manualReviewerSessionIds` remains in effect. An absent or empty session list grants nothing. This legacy mode can explicitly admit a holder for ordinary manual review.
+- Both lists accept at most 256 distinct entries. UUID comparisons ignore case. In role mode, choose a role with an independent backup if the primary reviewer can also author a change. These are local project permissions and depend on trusted caller identities.
+
+Role admission requires a separate current assignment in a configured role. The role and resource must match. Blocked, preparation, expired and uncertain assignments confer no review permission. Both review and finish check the reviewer's current assignment, including its expiry at commit. A change of reviewer can require a fresh decision by the successor. Historical request replay preserves the original result. The target holder cannot review the target in role mode. Record subject authors for independent review in either mode.
+
+`brief` counts authorized sessions with a live assignment. `brief --task ID` also excludes the holder and declared authors from `reviewers.live`. A zero count displays a warning. A live assignment does not establish that the agent is online. Legacy permission can exist even when no active team member holds it.
 
 The reviewer uses their own session identity and an actual judgment of the existing criterion, with a supporting file inside the allowed artifact roots. Set `REVISION` to the current revision whose criterion and assignment you reviewed:
 
@@ -204,7 +242,7 @@ The reviewer uses their own session identity and an actual judgment of the exist
 node "$NOMERA_SHIFT_BIN" task review "$TASK_ID" --decision accepted --artifact "$REVIEW_ARTIFACT" --reason "$REVIEW_REASON" --project "$PROJECT" --agent-id "$SESSION" --agent "$AGENT" --revision "$REVISION" --request-id work-review-001
 ```
 
-The other supported decision is `rejected`; it cannot authorize finish. Review records the decision, rationale, reviewer and confined artifact hash in the same authority as the task. The permanent `technical_review` event and `task.currentTechnicalReview` retain the same record, including the original request fingerprint and the criterion, assignment, linked run, resource, dependencies and question bindings. Review advances the task revision without renewing the assignment or completing the task. Copy the returned `reviewRef` (`review:<requestId>`) into `EVIDENCE`. Temporary reply details and the live short request receipt help inspect the result; their expiry does not expire the permanent review. Preserve the exact request and input for a lost-reply replay, which returns historical evidence without rehashing and is not fresh permission.
+The other supported decision is `rejected`; it cannot authorize finish. Review records the decision, rationale, reviewer and confined artifact hash in the same authority as the task. The permanent `technical_review` event and `task.currentTechnicalReview` retain the same record, including the original request fingerprint and the criterion, assignment, linked run, resource, dependencies and question bindings. Review advances the task revision without renewing the assignment or completing the task. Copy the returned `reviewRef` (`review:<requestId>`) into `EVIDENCE`. The CLI exposes `reviewRef` at the top level and the MCP mutation receipt uses `result.reviewRef`. Temporary reply details and the live short request receipt help inspect the result; their expiry does not expire the permanent review. Preserve the exact request and input for a lost-reply replay, which returns historical evidence without rehashing and is not fresh permission.
 
 The current holder then finishes with either successful evidence reference:
 
@@ -326,7 +364,7 @@ Read `lastConfirmed.factualAt`, `observedAt` and `recordedAt` separately. For a 
 
 For CLI `task next`, `task show` and `role next`, `task.acceptance` is included as one complete stored value when it fits alongside the existing card fields and detail reference. It preserves the agreed criterion, `requiresAuthorAcceptance` and any other recorded acceptance fields. If it is absent, follow the existing detail reference to read the complete condition. Reading it does not claim the task or establish technical or author acceptance.
 
-Responses are bounded to 2048 UTF-8 bytes. A long reference is complete or an explicit `{detailRef, jsonPointer}` to its full value; do not treat a shortened description as evidence. Copy the returned detail reference into `DETAIL_REF`:
+Ordinary responses are bounded to 2048 UTF-8 bytes. A long reference is complete or an explicit `{detailRef, jsonPointer}` to its full value; do not treat a shortened description as evidence. Copy the returned detail reference into `DETAIL_REF`:
 
 ```sh
 node "$NOMERA_SHIFT_BIN" details show "$DETAIL_REF" --project "$PROJECT"
@@ -547,6 +585,10 @@ metadata. Question and review bodies require selected task reads.
 When paging through `brief`, `blockers` or `changes`, keep the same caller and
 filters. A renewal alone does not require restarting. Each read samples
 leases, progress, renewal updates to `--next` and conditional advice afresh.
+A reviewer whose assignment expires no longer counts toward live coverage.
+The same `brief` cursor still works if only this observation changes. A
+different reviewer policy or a change to the selected rows, including a
+newly available takeover, requires a fresh first page.
 For `changes`, the journal ends at the original `through`. The last block
 walks assignments in order, even those without a sample yet. A newer
 checkpoint can replace a pending sample. Renewals after the first page
@@ -575,6 +617,18 @@ If a revision is missing or the lookback ends before recovery finishes,
 as the next `--after-seq` through the indicated boundary, reading any
 detail references. Missing records cannot be reconstructed.
 The holder at handoff and the author of the last checkpoint can differ.
+
+When a next step survives a handoff, check `nextUpdate` on the CLI task card
+or in `brief --task ID` (also available through MCP). It includes the source,
+recorded time, a short excerpt and a reminder to check the result before
+repeating work. A later note, progress report, answer, review decision or
+failed operation can qualify an instruction. `order: newer` means the update
+was committed after the instruction. `order: unknown` means an older card
+has no record of that ordering. The time of a new assignment alone cannot
+establish when its plan was written. Review the full progress and evidence.
+Updating the plan or explicitly confirming it with `task renew --next`
+clears the reminder. An automatic handoff preserves it.
+
 A rejection by the requirement owner archives the prior assignment
 separately from decision evidence. Incomplete historical attribution
 is reported as a gap.

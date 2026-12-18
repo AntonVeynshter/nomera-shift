@@ -115,7 +115,12 @@ function project(ctx) {
   }
   const facts = rows.map(({ id }) => {
     const card = observe(id);
-    const questions = card && summarizeTask(card, uuid(ctx.actor)).unresolvedQuestions;
+    const summary = card && summarizeTask(card, uuid(ctx.actor));
+    const questions = summary?.unresolvedQuestions;
+    const sampled = view.byId.get(id);
+    // Keep advice paired with the lease and plan sampled for this row.
+    const update = sampled?.assignment?.renewalNumber === card?.assignment?.renewalNumber
+      ? summary?.nextUpdate : undefined;
     const review = card?.currentTechnicalReview;
     const requiresReview = card && independentReviewPolicy(card.acceptance?.criterion) !== null;
     const checks = !card || terminal(card) ? undefined :
@@ -123,7 +128,7 @@ function project(ctx) {
         requiresReview && !review ? 'Independent review required' :
           review ? 'Recorded review: ' + review.decision + '. Recheck evidence.' :
             card.run?.state === 'completed' ? 'See task brief for checks' : undefined;
-    return { questions, checks };
+    return { questions, checks, update };
   });
   const scope = [...graph.scope].sort();
   for (const id of scope) if (!identities.has(id)) observe(id);
@@ -135,7 +140,7 @@ function project(ctx) {
   return bounded(ctx, headerAt, ctx.page?.[1] ?? 0, rows.length, i => {
     const row = rows[i], task = row.task;
     const route = graph.path(row.id);
-    const { questions, checks } = facts[i];
+    const { questions, checks, update } = facts[i];
     return (note, limit) => {
       const short = limit <= 96;
       const path = route.length > 5 ? [route[0], ...route.slice(-2)] : route;
@@ -147,6 +152,7 @@ function project(ctx) {
         ...(task && ownership(view, task)), priority: task?.priority,
         criticality: view.roles.get(task?.role)?.criticality, blocker: note(task?.blocker),
         nextNote: note(task?.nextAction), resource: task?.resource ?? undefined,
+        ...(update && { nextUpdate: { ...update, excerpt: note(update.excerpt) } }),
         run: runInfo(task, view, ctx.actor), review: checks, questions: questions?.count || (questions?.coverage === 'unknown' ? 'unknown' : undefined),
         otherGatesAfterRelief: row.otherGates || undefined,
         stillWaiting: row.unmet.length || undefined, resourceWait: row.waitsFor?.[0],

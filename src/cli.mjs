@@ -11,7 +11,7 @@ import { verifyTaskForCaller, taskVerificationFacts } from './task-verification.
 import { assertManualCriterion } from './manual-review-policy.mjs';
 import { inspectRun, inspectedResultValidator } from './runner.mjs';
 import { MAX_OUTPUT_BYTES, detailWriter, formatBounded, readDetailPage, shortenUtf8 } from './format.mjs';
-import { projectTaskList } from './task-list.mjs';
+import { compactTaskList, projectTaskList } from './task-list.mjs';
 import { normalizeInventoryFilter } from './inventory.mjs';
 import { listOutbox, sendOutbox, showOutbox } from './outbox.mjs';
 import { VERSION } from './version.mjs';
@@ -39,7 +39,7 @@ import { normalizeRequestPageCLI, readRequestReceiptPage, requestPageFailure } f
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CLI_INPUT_BUFFER_BYTES = 65536;
-const BOOLEAN_FLAGS = new Set(['me', 'takeovers', 'missing-id', 'unassigned', 'question', 'release', 'prepare', 'requires-author-acceptance', 'source-only', 'intent-only', 'help', 'version']);
+const BOOLEAN_FLAGS = new Set(['compact', 'all', 'me', 'takeovers', 'missing-id', 'unassigned', 'question', 'release', 'prepare', 'requires-author-acceptance', 'source-only', 'intent-only', 'help', 'version']);
 const GLOBAL_FLAGS = new Set(['project', 'agent-id', 'agent', 'request-id', 'revision', 'assignment', 'generation', 'help', 'version']);
 const TASK_AUTHOR_ACTIONS = new Set(['edit', 'close-as-not-relevant', 'takeover', 'reopen']);
 const TASK_AUTHOR_NEUTRAL_FIELDS = new Set(['title', 'source', 'priority', 'next']);
@@ -56,8 +56,8 @@ const OPTIONS = {
   init: ['id', 'artifact-root', 'runner', 'source-only', 'team'],
   'task create': ['title', 'acceptance', 'artifact', 'sha256', 'deployment', 'review-subject', 'review-sha256', 'review-revision', 'review-authors', 'requires-author-acceptance', 'role', 'resource', 'source', 'priority', 'next', 'depends-on', 'id'],
   'task comment': ['text', 'question'],
-  'task next': ['role', 'resource'],
-  'task list': ['offset', 'limit', 'snapshot-id', 'literal', 'run-id', 'state', 'role', 'resource'],
+  'task next': ['role', 'resource', 'skip'],
+  'task list': ['compact', 'all', 'offset', 'limit', 'snapshot-id', 'literal', 'run-id', 'state', 'role', 'resource'],
   'task show': [], 'task claim': ['prepare'], 'task resume': [], 'task verify': [],
   'task transfer': ['to-agent-id', 'to-agent', 'to-role', 'reason'],
   'task renew': ['progress', 'evidence', 'next', 'renewal-number'],
@@ -454,9 +454,9 @@ async function defaultReadRoleContext(options, roleIds, filters) {
   return module.readRoleContext(options, roleIds, filters);
 }
 
-async function defaultReadTaskInventory(options, page) {
+async function defaultReadTaskInventory(options, page, { all = false } = {}) {
   const module = await import('./store.mjs');
-  return module.readTaskInventory(options, page, { metadataOnly: true });
+  return module.readTaskInventory(options, page, { metadataOnly: true, all });
 }
 
 function userError(error) {
@@ -551,12 +551,12 @@ function roleCoveragePage(rows, { observedAt, policyRevision, snapshot, offset =
   return view(compact, detail);
 }
 
-function taskListOutput(inventory, cleanupFailed = false) {
-  if (!cleanupFailed) return JSON.stringify(projectTaskList(inventory)) + '\n';
-  const present = value => ({
+function taskListOutput(inventory, cleanupFailed, compact) {
+  const present = value => cleanupFailed ? ({
     ...value, ok: false, cleanupFailed: true,
     error: { code: 'STORE_CLOSE_FAILED', message: 'The task inventory was read, but the local store could not close cleanly.' },
-  });
+  }) : value;
+  if (compact) return taskListLines(inventory, present);
   const fits = value => Buffer.byteLength(JSON.stringify(present(value)) + '\n', 'utf8') <= MAX_OUTPUT_BYTES;
   return JSON.stringify(present(projectTaskList(inventory, fits))) + '\n';
 }
@@ -585,6 +585,18 @@ function help() {
       'nomera-shift command check REF [--resource ID]', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift demo'],
     globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID',
   };
+}
+
+// Serialize only after the snapshot is complete and its close outcome is known.
+function taskListLines(inventory, present) {
+  const { tasks, ...header } = compactTaskList(inventory);
+  const line = value => {
+    const encoded = JSON.stringify(value) + '\n';
+    requireValue(Buffer.byteLength(encoded, 'utf8') <= MAX_OUTPUT_BYTES,
+      'OUTPUT_ID_BUDGET_EXCEEDED', 'A complete inventory record exceeds the output budget.');
+    return encoded;
+  };
+  return line(present(header)) + tasks.map(line).join('');
 }
 
 export async function runCLI(args, { cwd = process.cwd(), env = process.env, openStore = defaultOpenStore, readRoleContext = defaultReadRoleContext, readTaskInventory = defaultReadTaskInventory, inspect = inspectRun, launch = launchTask, launchIntent = buildLaunchOwnerIntent, roleWait, operationContext } = {}) {
@@ -966,11 +978,19 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       continuation: 'role join may continue the same live preparation assignment without renewing it. Once prerequisites complete, ordinary continuation, start or finish can clear its preparation marker.',
       replay: 'Keep the original request ID, identity and prepare flag. A committed replay is historical and grants no new execution.',
     });
+    if (flags.help && positional[0] === 'task' && positional[1] === 'next') return finishOutput({
+      ok: true, version: VERSION, kind: 'task-next-help',
+      usage: 'nomera-shift task next [--role ID] [--resource ID] [--skip ID] --project PATH [--agent-id UUID --agent NAME]',
+      selection: 'With an identity, continue ready assignments first, then check held roles and other work by priority. Use --skip for one read. See selection.skipped and brief --task ID for reasons.',
+      action: 'continue keeps the existing assignment. claim and takeover require a separate assignment command. Inspect a linked operation before starting anything.',
+      scope: 'Optional policy.focusTaskIds limits personal recommendations. Without identity, only unassigned work is shown.',
+    });
     if (flags.help && positional[0] === 'task' && positional[1] === 'list') return finishOutput({
       ok: true, version: VERSION,
-      usage: 'nomera-shift task list --project PATH [--state STATE] [--role ID] [--resource ID] [--literal TEXT] [--run-id ID] [--offset N --snapshot-id HASH --limit N]',
+      usage: 'nomera-shift task list --project PATH [--compact [--all]] [--state STATE] [--role ID] [--resource ID] [--literal TEXT] [--run-id ID] [--offset N --snapshot-id HASH --limit N]',
       filters: 'All filters combine with AND. state: exact task state; role/resource: exact IDs. literal: case-sensitive ID/title substring; run-id: exact current or historical run ID. Literal/run values: nonblank text, at most 200 UTF-8 bytes, no control characters.',
-      continuation: 'Repeat the same filters with nextOffset as offset and the returned snapshotId. A changed filter or authority requires a fresh first page. Limit: 1 to 100, default 25.',
+      continuation: 'Repeat the same filters with nextOffset as offset and the returned snapshotId. Limit 1 to 100, default 25. Ordinary pages may return fewer rows to fit 2048 bytes.',
+      compact: 'Use --compact for JSON Lines (default 100). A header with columns precedes [id,state,revision] rows plus runMatch for --run-id. Add --all for one complete filtered snapshot without --limit or --offset. Each line is bounded separately.',
       result: 'Filtered totals/counts describe matches; sourceTotal describes all tasks. Run matches are marked current, history or current-and-history. Read task show/details before acting.',
       behavior: 'Reads the existing authority only. No initialization, claim, renewal, process inspection or restart.',
     });
@@ -1252,7 +1272,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       taskIdentifier(positional[2], 'task ID');
     }
     if (group === 'task' && action === 'next') {
-      for (const field of ['role', 'resource']) {
+      for (const field of ['role', 'resource', 'skip']) {
         const value = flags[field];
         if (value === undefined) continue;
         requireValue(typeof value === 'string' && value.trim().length > 0 && value.length <= 200,
@@ -1264,9 +1284,12 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     if (taskListCommand) {
       requireValue(positional.length === 2, 'ARGUMENT_INVALID', 'task list does not accept a task ID.');
       required(flags, 'project');
+      requireValue(!flags.all || (flags.compact && flags.limit === undefined && flags.offset === undefined),
+        'ARGUMENT_INVALID', '--all requires --compact and cannot be combined with --limit or --offset.');
       inventoryPage = {
         offset: flags.offset === undefined ? 0 : integer(flags.offset, 'offset'),
-        limit: flags.limit === undefined ? 25 : integer(flags.limit, 'limit', { min: 1, max: 100 }),
+        ...(flags.all ? {} : { limit: flags.limit === undefined ? (flags.compact ? 100 : 25)
+          : integer(flags.limit, 'limit', { min: 1, max: 100 }) }),
         ...(flags['snapshot-id'] === undefined ? {} : { snapshotId: flags['snapshot-id'] }),
         ...(flags.literal === undefined ? {} : { literal: flags.literal }),
         ...(flags['run-id'] === undefined ? {} : { runId: flags['run-id'] }),
@@ -1378,7 +1401,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       if (flags['agent-id'] || env.NOMERA_SHIFT_SESSION_ID) actor = identity(flags, env);
       let inventory, cleanupFailed = false;
       try {
-        inventory = await readTaskInventory({ ...taskStoreOptions(profile) }, inventoryPage);
+        inventory = await readTaskInventory({ ...taskStoreOptions(profile) }, inventoryPage, { all: !!flags.all });
       } catch (error) {
         // The snapshot helper retains a validated result only after its read completed.
         const result = Object.hasOwn(error ?? {}, 'result') ? error.result : undefined;
@@ -1389,7 +1412,9 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
         inventory = result;
         cleanupFailed = true;
       }
-      return { output: taskListOutput(inventory, cleanupFailed), exitCode: cleanupFailed ? 1 : 0 };
+      if (flags.all) requireValue(inventory.tasks.length === inventory.total && inventory.nextOffset === null,
+        'INVENTORY_SOURCE_INVALID', 'The complete inventory was not returned.');
+      return { output: taskListOutput(inventory, cleanupFailed, flags.compact), exitCode: cleanupFailed ? 1 : 0 };
     }
     if (doctorCommand) {
       requireValue(positional.length === 1, 'ARGUMENT_INVALID', 'doctor does not accept a positional path or action.');
@@ -1657,7 +1682,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
         if (operation === 'launch') return profile.runner?.adapter === 'local' &&
           profile.runner.commands?.[input.reservation?.commandRef] === input.reservation?.commandDigest;
         if (operation === 'finish' || operation === 'technical_review')
-          return authorizeTaskOperation(profile, { action: operation, actor: acting, task: currentTask });
+          return authorizeTaskOperation(profile, argument);
         if (operation === 'author_acceptance')
           return authorizeTaskOperation(profile, { action: operation, actor: acting });
         if (operation === 'takeover' || operation === 'reassign' ||
@@ -2027,9 +2052,11 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
         { operation: 'create', taskId: input.id });
     }
     if (action === 'next') {
-      const task = store.nextTask({ ...optionalValues(flags, { role: 'role', resource: 'resource' }),
-        ...(actor ? { actor, includeExpired: true } : {}) });
-      return finishStoreRead(task ? { ok: true, task } : { ok: true, task: null, reason: 'No eligible task matches the filters and assignment policy.' }, { includeAcceptance: true });
+      const filters = optionalValues(flags, { role: 'role', resource: 'resource', skip: 'skip' });
+      const advice = actor ? store.nextTask({ ...filters, actor, personal: true, includeExpired: true,
+        focusTaskIds: profile.policy?.focusTaskIds }) : { task: store.nextTask(filters) };
+      return finishStoreRead({ ok: true, ...advice, ...(!advice.task &&
+        { reason: 'No eligible task matches the filters and assignment policy.' }) }, { includeAcceptance: true });
     }
     if (assigned && (action === 'transfer' || action === 'reassign')) {
       const { id, input, fences } = assigned;

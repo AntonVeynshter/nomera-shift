@@ -22,7 +22,7 @@ export const checkHistory = valid => requireValue(valid, 'CHANGES_HISTORY',
 // Keep holder identity, generation, claim time and all other task facts.
 export function pageTask(task) {
   if (!task?.assignment) return task;
-  const { assignment, updatedAt, nextAction, ...stable } = task;
+  const { assignment, updatedAt, nextAction, nextUpdate, ...stable } = task;
   const { renewalNumber, renewedAt, expiresAt, progress, evidence, progressRef, ...claim } = assignment;
   return { ...stable, assignment: claim };
 }

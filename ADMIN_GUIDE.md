@@ -101,8 +101,8 @@ The recommendation should identify `artwork` with action `claim`. No session hol
 
 | Need | Configuration or procedure |
 | --- | --- |
-| Route work | Configure roles and capacities. Use `--role` at task creation. A resource and a role have different purposes. |
-| Review a manual result | List the actual permitted session UUIDs in `acceptance.manualReviewerSessionIds`. Empty or absent denies review. Ordinary manual review can allow a holder to review. Use [independent review](docs/agent-guide.md#independent-review-of-an-exact-subject) when the author must be excluded. |
+| Route work | Configure roles and capacities. Use `--role` at task creation. To restrict personal recommendations to the current work, set `policy.focusTaskIds` to an array of exact task IDs. Remove it when the restriction ends. |
+| Review a manual result | Use `acceptance.manualReviewerRoleIds` to admit current holders of trusted review roles. It replaces UUID grants and excludes the task holder. Without that field, `acceptance.manualReviewerSessionIds` lists permitted sessions. See [review policy](docs/agent-guide.md#review-policy). |
 | Require a final decision | Configure `acceptance.authorSessionIds` and create the task with `--requires-author-acceptance`. Plan who can decide before the task reaches `awaiting_author`. |
 | Reassign work as a coordinator | Configure `policy.coordinatorSessionUuids`. Keep the reason, observed revision, assignment and generation. Preserve the existing operation. |
 | Allow another session to take over expired work | `policy.allowExpiredAssignmentTakeover` defaults to enabled. Set it to `false` to disable this route. The store still checks the lease and other conditions. |

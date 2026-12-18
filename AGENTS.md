@@ -13,10 +13,10 @@ Read the [overview](README.md), [agent guide](docs/agent-guide.md) and the selec
 
 | Observed state | Action |
 | --- | --- |
-| Your live assignment | Continue from the confirmed checkpoint. Check any linked run first. |
+| Your live assignment | With your identity, `task next` prefers ready work you hold. For `selection.action=continue`, read the checkpoint and continue on the same assignment. Inspect any linked run. To get an alternative, use `task next --skip ID`. |
 | Another live holder | Leave the assignment intact. Coordinate or select other work. |
 | Eligible unassigned task | `task next` recommends work. `task claim ID --revision N` conditionally assigns it. Verify the returned holder. |
-| No candidate from `task next` | Work may remain in the project. Check `task list`, `blockers` and active assignments before reporting completion. |
+| No candidate from `task next` | Read `selection.skipped`, `brief --me` and `blockers`. Inspect any retained run before planning another. Check `brief --takeovers` for expired work in scope. An empty result does not establish completion. |
 | Routing by role | `role next` recommends. `role join` can assign, continue or take over eligible work across the registry. It takes no role selector. |
 | Expired assignment | Inspect `brief --takeovers` and the specific task. Use `task takeover --help` with the observed revision, generation and assignment if permitted. Preserve the existing operation. |
 | Unknown holder, expiry or run outcome | Reconcile the original records. An empty queue or expired lease gives no proof of process completion. |

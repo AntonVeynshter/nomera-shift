@@ -81,6 +81,10 @@ test('direct CLI claim admits a durable-only role absent from the unchanged prof
   f.updatePolicy();
   const task = f.create('durable-task', WORK.id);
   const policy = f.read(store => store.getRolePolicy());
+  const advice = await f.call(['task', 'next']);
+  assert.equal(advice.ok, true, JSON.stringify(advice));
+  assert.equal(advice.task.id, task.id);
+  assert.equal(advice.selection.action, 'claim');
   const result = await f.call(['task', 'claim', task.id, '--revision', '1',
     '--request-id', 'claim-durable']);
   assert.equal(result.ok, true, JSON.stringify(result));
