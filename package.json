@@ -1,0 +1,89 @@
+{
+  "name": "nomera-shift",
+  "version": "0.1.0-pilot.18",
+  "type": "module",
+  "description": "Hand off local builds between AI sessions with task ownership, durable run IDs and verified results.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "nomera-shift": "bin/nomera-shift.mjs",
+    "nomera-shift-mcp": "bin/nomera-shift-mcp.mjs"
+  },
+  "scripts": {
+    "test": "node test/support/run-test-suite.mjs",
+    "test:measurement": "node --test --test-concurrency=1 test/support/measurement/*.test.mjs test/support/claude-client/test/*.test.mjs test/support/claude-observer/test/*.test.mjs",
+    "test:mcp": "node --test test/mcp-readonly.test.mjs",
+    "test:usage": "node --test test/usage-*.test.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "ADMIN_GUIDE.md",
+    "AGENTS.md",
+    "BUILD.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "THIRD_PARTY.md",
+    "USER_GUIDE.md",
+    "docs/agent-census.md",
+    "docs/agent-guide.md",
+    "docs/agent-observation.md",
+    "docs/benchmarks/README.md",
+    "docs/benchmarks/chart.mjs",
+    "docs/benchmarks/context.mjs",
+    "docs/benchmarks/replication.csv",
+    "docs/benchmarks/results.csv",
+    "docs/deployments.md",
+    "docs/detail-content-reuse.md",
+    "docs/diagnostics.md",
+    "docs/game-image-output.md",
+    "docs/game-observer.md",
+    "docs/game-runtime.md",
+    "docs/game-source-manifest.md",
+    "docs/game-toolbox-adapter.md",
+    "docs/lifecycle.md",
+    "docs/mcp-caller-mode.md",
+    "docs/mcp-game-adapter.md",
+    "docs/mcp-readonly.md",
+    "docs/media/shift-bytes.svg",
+    "docs/media/shift-context.svg",
+    "docs/media/shift-handoff.cast",
+    "docs/product-direction.md",
+    "docs/project-delivery.md",
+    "docs/project-owner-setup.md",
+    "docs/roles-bootstrap.md",
+    "docs/source-find.md",
+    "docs/source-list.md",
+    "docs/source-only-profile.md",
+    "docs/source-paths.md",
+    "docs/source-read.md",
+    "docs/store-api.md",
+    "docs/usage-integrations.md",
+    "docs/usage-telemetry-spec.md",
+    "docs/usage.md",
+    "examples/configure.mjs",
+    "test/fixtures/handoff/prepare-data.mjs",
+    "test/fixtures/handoff/verify-result.mjs",
+    "test/fixtures/handoff/workload.mjs"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  },
+  "bundleDependencies": [
+    "@modelcontextprotocol/server"
+  ],
+  "author": "AntonVeynshter",
+  "keywords": [
+    "mcp",
+    "cli",
+    "sqlite",
+    "ai-agents",
+    "task-management",
+    "handoff"
+  ]
+}

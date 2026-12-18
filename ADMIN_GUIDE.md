@@ -1,0 +1,184 @@
+# NOMERA Shift administrator guide
+
+[Overview](README.md) · [First project](USER_GUIDE.md#your-first-project) · [Roles](#configure-a-team) · [MCP](#connect-an-mcp-client) · [Updates](#update-or-roll-back-the-program) · [Recovery](#recover-a-project)
+
+## Choose the installation and project
+
+Keep three locations distinct.
+
+| Location | Contents | Operator responsibility |
+| --- | --- | --- |
+| Program | Node runtime, CLI, MCP server and dependencies for one revision | Record the source commit or immutable release ID, platform, entry path and version. |
+| Project | `.nomera-shift/profile.json`, the task database and supporting state, plus work and evidence | Maintain one authoritative project, protect it and back it up. |
+| Client | Agent session, terminal, scheduler or MCP configuration | Select the right machine, program, project and identity. Retain the original request and run IDs. |
+
+Shift assumes cooperating callers. A session UUID identifies a caller for workflow checks. Restrict operating-system access to the project, client configuration and executable paths. Anyone able to replace those files crosses the application's trust boundary. Keep credentials and project state outside source control.
+
+For evaluation, follow [Run from source](README.md#run-from-source) and the [practice exercise](USER_GUIDE.md#your-first-project). For a shared project, choose an approved revision and one machine to host its local SQLite database. Run clients against that project on the host. A remote operator can run the host CLI through Desktop Commander. Independent copies of the folder will diverge if both take writes.
+
+### Existing project
+
+Replace `PROJECT_PATH` with the absolute project directory. Examples use the repository root as the current directory. For an installed program substitute its approved absolute entry.
+
+```sh
+node bin/nomera-shift.mjs --version
+node bin/nomera-shift.mjs --help
+node bin/nomera-shift.mjs doctor --project "PROJECT_PATH"
+node bin/nomera-shift.mjs task list --limit 1 --project "PROJECT_PATH"
+node bin/nomera-shift.mjs role list --project "PROJECT_PATH"
+```
+
+Match the project ID to your records. `doctor` checks prerequisites and reports optional capabilities individually. `SQLITE_NOT_OPENED` is normal for that metadata check. A successful task list confirms the store can actually be read. Record its `authorityId`, totals and a known task for later comparison. A fresh project can have `configured: false` for roles. See [diagnostics](docs/diagnostics.md).
+
+If an established project appears empty or missing, stop new writes and [investigate the original](#recover-a-project). Never use initialization as a repair step.
+
+### New project
+
+Choose a new, dedicated directory with local storage and a stable project ID. The following example assumes the parent of the checkout is writable and `studio-project` does not exist. Stop if directory creation fails.
+
+```sh
+mkdir ../studio-project
+node bin/nomera-shift.mjs init --id studio --project ../studio-project
+node bin/nomera-shift.mjs doctor --project ../studio-project
+node bin/nomera-shift.mjs task list --project ../studio-project
+```
+
+Expect `projectId: "studio"` and zero tasks. Ordinary initialization creates `.nomera-shift/profile.json` and `.nomera-shift/coordination.sqlite`. The generated profile allows artifacts under the project root, begins with no author sessions and sets `policy.allowWaitRelease` to false. Review the artifact scope before admitting other callers. If initialization stops partway through, keep its response and inspect the same directory for already published state.
+
+A [source-only profile](docs/source-only-profile.md) is a separate choice for file access. It starts without a task store and requires explicit source scope. Use a separate directory for that view.
+
+## Configure a team
+
+### Use the standard team
+
+For a new project, add `--team standard` to the initialization command above to create the [six-role catalogue](docs/roles-bootstrap.md#starting-with-six-roles). Omit it for an empty catalogue and the custom example below. For an existing project, follow the role configuration procedure without running initialization again. The template creates no assignments or permissions. Provide the Auditor with a read-only MCP connection and a direct way to report to the owner.
+
+### Start with two roles
+
+On the **new** `studio` project, before any worker connects or a durable role policy is seeded, the authorized operator can add the following top-level fields to the generated profile. Merge the fields into the existing JSON object. Preserve the generated project ID, schema, storage, acceptance and policy fields.
+
+```json
+{
+  "goal": "Ship a playable title screen",
+  "currentPriority": "Check the title at 1280 by 720",
+  "roles": [
+    {
+      "id": "art",
+      "capacity": 1,
+      "instructions": "Produce the approved title file.",
+      "confirmationIntervalMs": 900000,
+      "leaseMs": 3600000
+    },
+    {
+      "id": "test",
+      "capacity": 1,
+      "instructions": "Check the title in the target build."
+    }
+  ]
+}
+```
+
+Save valid UTF-8 JSON. Confirm the settings before routing work.
+
+```sh
+node bin/nomera-shift.mjs brief --project ../studio-project
+node bin/nomera-shift.mjs role list --project ../studio-project
+node bin/nomera-shift.mjs role show art --project ../studio-project
+```
+
+Check the goal, the priority, both role IDs and the art instructions. The art role expects confirmation every 15 minutes. Its assignment expires after one hour without renewal. These intervals are independent. Capacity limits assignments. It says nothing about whether an editor, renderer or build process is running.
+
+For a **disposable rehearsal only**, use a fresh practice identity as in the [user guide](USER_GUIDE.md#1-make-a-separate-directory-and-identity). Create one routed task and ask which role can work on it.
+
+```sh
+node bin/nomera-shift.mjs task create --id artwork --title "Prepare the title" --role art --acceptance "Reviewer checks title" --request-id create-artwork --project ../studio-project
+node bin/nomera-shift.mjs role next --role art --project ../studio-project
+```
+
+The recommendation should identify `artwork` with action `claim`. No session holds it yet. For a live project, publish real tasks with agreed acceptance criteria and use each worker's own identity. A worker can claim a specific task or let `role join` select across the registry. Confirm the actual assignment on the card.
+
+### Grant only the intended authority
+
+| Need | Configuration or procedure |
+| --- | --- |
+| Route work | Configure roles and capacities. Use `--role` at task creation. A resource and a role have different purposes. |
+| Review a manual result | List the actual permitted session UUIDs in `acceptance.manualReviewerSessionIds`. Empty or absent denies review. Ordinary manual review can allow a holder to review. Use [independent review](docs/agent-guide.md#independent-review-of-an-exact-subject) when the author must be excluded. |
+| Require a final decision | Configure `acceptance.authorSessionIds` and create the task with `--requires-author-acceptance`. Plan who can decide before the task reaches `awaiting_author`. |
+| Reassign work as a coordinator | Configure `policy.coordinatorSessionUuids`. Keep the reason, observed revision, assignment and generation. Preserve the existing operation. |
+| Allow another session to take over expired work | `policy.allowExpiredAssignmentTakeover` defaults to enabled. Set it to `false` to disable this route. The store still checks the lease and other conditions. |
+| Administer durable roles | Configure `policy.rolePolicyAuthorityRoleIds` for the intended administrative roles. The caller needs a live assignment in an authorized role. A coordinator label alone is insufficient. |
+
+For a durable role catalogue, inspect `policyRevision` in `role list` or `role show`. A null value means no durable header was observed. Review the complete catalogue and the authorized administrator's assignment before the first `role policy-seed`. Once seeded, use the supported role operations with the observed policy revision. A positive revision applies even to an empty catalogue. Editing the original profile role list will not update that catalogue.
+
+Use `role policy-seed --help` and `role update --help` to check exact inputs. Updates take complete definitions, so include timing overrides you want to keep. Preserve the request ID, revision and any required proof. After a conflict read the catalogue again. See [roles and bootstrap](docs/roles-bootstrap.md) and [owner setup](docs/project-owner-setup.md).
+
+## Connect an MCP client
+
+Use a client that supports a local **stdio** server. Supply the executable and arguments as separate values. Configure the client on the machine that can access both paths. The following is one server entry. Adapt the enclosing configuration to the client and replace all example paths.
+
+```json
+{
+  "command": "/absolute/path/to/node",
+  "args": [
+    "/absolute/path/to/Shift/bin/nomera-shift-mcp.mjs",
+    "--project",
+    "/absolute/path/to/studio-project"
+  ]
+}
+```
+
+On Windows use absolute paths such as `C:/Program Files/nodejs/node.exe`. A path containing spaces stays one JSON string. Keep standard output available for the protocol.
+
+| Mode | Launch choice | Check after connecting |
+| --- | --- | --- |
+| Read-only | Use the entry as shown, with no identity flags. | List tools and call `shift_doctor` with `{}`, then `shift_tasks_list` with `{"limit":1}`. Match the project ID. |
+| Caller-bound | Append four separate arguments, `"--agent-id", "SESSION_UUID", "--agent", "NAME"`, using the actual session. | Confirm `shift_brief` with `{"me":true}`, `shift_changes` with `{}` and `shift_blockers` with `{}`. This mode also exposes mutations subject to project checks. |
+
+Use a distinct binding per session. Both identity flags are required together. Restart the client connection when the binding or program changes. The server takes its project and caller at launch. Tool arguments cannot switch them. For example, `shift_brief` accepts `{"task":"artwork"}` while `shift_tasks_show` accepts `{"taskId":"artwork"}`. Check each published schema.
+
+If the client shows only observational tools, check the selected entry, both flags, the version and the client connection. Testing the CLI alone leaves client registration unverified. See [read-only MCP](docs/mcp-readonly.md) and [caller-bound MCP](docs/mcp-caller-mode.md).
+
+### Desktop Commander
+
+Use the [direct CLI command](README.md#desktop-commander) from the installed package. For the optional launcher, use a stable POSIX executable or a managed Shift release selector. Keep the launcher outside replaceable release directories.
+
+Select the intended device in `start_process`, pass the caller's own UUID and name, then run `task list --limit 1` to check the project. If a PID is returned, collect the remaining output using `read_process_output` on that device. A lost transport reply requires checking the original request and card. Preserve the PID and operation ID separately.
+
+## Update or roll back the program
+
+1. **Record the baseline.** Save the exact source revision or release ID, current selector and digest if applicable, runtime, task counts, active runs and original request IDs. Check free space for staging, backup and rollback. Make a recoverable backup before a change affecting stored data.
+2. **Prepare separately.** Check the new source or archive in a clean location. For source, run the dependency command in the [README](README.md#run-from-source), then `npm test` and the isolated exercise. The managed release operator consumes its own manifest format. Use npm for .tgz archives.
+3. **Switch deliberately.** Confirm data compatibility, coordinate connected clients and reconcile active work. A managed activation checks the observed selector digest. Re-read the selector after activation or a lost reply. Existing processes can still run the earlier version.
+4. **Verify the selected entry.** Reconnect clients. Repeat the existing-project checks and inspect a known task, recent events and active runs. Exercise writes on an isolated project. Record the observed release and results.
+5. **If the new program fails**, prevent new writes and preserve evidence. Use the previous verified compatible entry or the operator's rollback procedure. A program rollback changes the selected executable. It leaves project data and external operations in their current state. If storage compatibility is uncertain, keep writers stopped and rehearse recovery first.
+
+## Back up project data
+
+This is an operator procedure for a **stopped project**. It uses ordinary protected storage. Arrange a maintenance window with the project owner. If writers cannot be paused, use the project's qualified live-backup procedure. Copying an active database file by itself can lose committed work.
+
+1. Record the project ID, authority ID, release, counts by state, recent event numbers, important evidence and any unfinished request or run IDs. Account for work outside Shift too.
+2. Pause scheduling and new writes. Let pending writes finish and disconnect clients. Confirm that no process is using the store or modifying the evidence being captured. Preserve ownership of any external operation.
+3. Take a consistent snapshot of the whole project, including hidden `.nomera-shift` state, database companion files, configuration, work products and verification artifacts. Include separately configured evidence locations in the recovery plan. Protect the backup like the original.
+4. Record the snapshot time, file inventory and checksums outside the snapshot. Verify the copy. Keep the original unchanged through the rehearsal. Temporary `details:` references can expire. Retain the underlying durable evidence.
+
+## Recover a project
+
+First rule out a wrong device, path, selected release or source-only profile. If the original is damaged, preserve it for diagnosis. Decide with the owner which verified snapshot to use and account for work since that snapshot.
+
+Restore into a **separate, disconnected directory**. Disable scheduling and external launches there. Check the inventory before opening the restored store. Use a compatible program. Replace the path and IDs below with those recorded at backup time.
+
+```sh
+node bin/nomera-shift.mjs doctor --project "RESTORED_PATH"
+node bin/nomera-shift.mjs task list --project "RESTORED_PATH"
+node bin/nomera-shift.mjs task show TASK_ID --project "RESTORED_PATH"
+node bin/nomera-shift.mjs history --task TASK_ID --after-seq 0 --project "RESTORED_PATH"
+node bin/nomera-shift.mjs request show REQUEST_ID --project "RESTORED_PATH"
+```
+
+Compare the project, counts, task revisions, history, available receipts and actual artifact hashes with the baseline. Follow [all pages](AGENTS.md#read-the-rest). Receipts can expire. A changed authority or history gap requires investigation and fresh continuation points after reconciliation.
+
+Check every outstanding run against its real host and original instance. A snapshot can describe an operation that later finished. Never relaunch it based on the snapshot alone. If the checks agree, switch **all** clients to one chosen authority, keep the other copy offline and recheck from a real client before resuming scheduling.
+
+## Further references
+
+[Source access](docs/source-read.md) · [Deployment inventory](docs/deployments.md) · [Game runtime](docs/game-runtime.md) · [Usage](docs/usage.md) · [Agent observations](docs/agent-observation.md) · [Task and evidence reference](docs/agent-guide.md)

@@ -1,0 +1,871 @@
+{
+  "format": "shift.sqlite-export.v1",
+  "projectId": "fixture-legacy-beads-export-v1",
+  "ledger": {
+    "seq": 6,
+    "nativeRevision": "3192551869249296822"
+  },
+  "tasks": [
+    {
+      "nativeRevision": "2489333739750035075",
+      "task": {
+        "acceptance": {
+          "criterion": {
+            "description": "Storage migration only",
+            "type": "fixture"
+          },
+          "requiresAuthorAcceptance": false
+        },
+        "assignment": {
+          "claimedAt": "2026-12-10T15:25:03.487Z",
+          "expiresAt": "2026-12-10T16:25:03.487Z",
+          "generation": 1,
+          "holder": {
+            "name": "Migration example session",
+            "role": null,
+            "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+          },
+          "id": "6ef99768-75b7-438d-b14a-2a0410120f0a"
+        },
+        "assignmentGeneration": 1,
+        "authorAcceptance": null,
+        "blocker": null,
+        "comments": [
+          {
+            "author": {
+              "name": "Migration example session",
+              "role": null,
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+            },
+            "createdAt": "2026-12-10T15:25:04.165Z",
+            "id": "e30dc9d1-65c5-4e49-8e97-a7cd4ce53075",
+            "kind": "note",
+            "readBy": [],
+            "resolution": null,
+            "resolved": null,
+            "text": "Legacy note: migration preserves data."
+          }
+        ],
+        "createdAt": "2026-12-10T15:25:02.816Z",
+        "dependencies": [],
+        "evidence": null,
+        "id": "fixture-legacy-task-a",
+        "lastConfirmed": {
+          "action": "operation_completed",
+          "by": {
+            "name": "Migration example session",
+            "role": null,
+            "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+          },
+          "evidence": "fixture:legacy-run-a",
+          "factualAt": "2026-12-10T15:25:05.202Z",
+          "observedAt": "2026-12-10T15:25:05.202Z",
+          "recordedAt": "2026-12-10T15:25:05.602Z",
+          "runId": "fixture-run-a"
+        },
+        "lastVerified": null,
+        "nextAction": "Verify the existing operation result against the task criterion.",
+        "priority": 2,
+        "projectId": "fixture-legacy-beads-export-v1",
+        "resource": "fixture:legacy:resource-a",
+        "revision": 5,
+        "role": null,
+        "run": {
+          "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+          "commandDigest": "13db613209bbf329b131ae30692037a5a393e92d69992e59a885b2ef42ab8f33",
+          "inspection": {
+            "exitCode": 0,
+            "finishedAt": "2026-12-10T15:25:05.202Z",
+            "instance": {
+              "runnerId": "no-external-process",
+              "runnerKind": "unit-fixture"
+            },
+            "observedAt": "2026-12-10T15:25:05.202Z",
+            "receiptRef": "fixture:legacy-run-a",
+            "recordedAt": "2026-12-10T15:25:05.602Z",
+            "resourceId": "fixture:legacy:resource-a",
+            "runId": "fixture-run-a",
+            "startedAt": "2026-12-10T15:25:04.482Z",
+            "state": "completed"
+          },
+          "instance": {
+            "runnerId": "no-external-process",
+            "runnerKind": "unit-fixture"
+          },
+          "linkedAt": "2026-12-10T15:25:04.866Z",
+          "receiptRef": "fixture:legacy-run-a",
+          "resourceId": "fixture:legacy:resource-a",
+          "runId": "fixture-run-a",
+          "state": "completed"
+        },
+        "runHistory": [],
+        "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+        "state": "in_progress",
+        "title": "Isolated legacy import fixture; no external task is executed",
+        "updatedAt": "2026-12-10T15:25:05.602Z"
+      }
+    },
+    {
+      "nativeRevision": "-9211790707277378094",
+      "task": {
+        "acceptance": {
+          "criterion": {
+            "description": "Storage migration only",
+            "type": "fixture"
+          },
+          "requiresAuthorAcceptance": false
+        },
+        "assignment": null,
+        "assignmentGeneration": 0,
+        "authorAcceptance": null,
+        "blocker": null,
+        "comments": [],
+        "createdAt": "2026-12-10T15:25:06.327Z",
+        "dependencies": [
+          "fixture-legacy-task-a"
+        ],
+        "evidence": null,
+        "id": "fixture-legacy-task-b",
+        "lastConfirmed": null,
+        "lastVerified": null,
+        "nextAction": "",
+        "priority": 2,
+        "projectId": "fixture-legacy-beads-export-v1",
+        "resource": null,
+        "revision": 1,
+        "role": null,
+        "run": null,
+        "runHistory": [],
+        "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+        "state": "open",
+        "title": "Dependent isolated fixture task",
+        "updatedAt": "2026-12-10T15:25:06.327Z"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "nativeRevision": "1615754891953960902",
+      "record": {
+        "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "expiresAt": "2026-12-10T16:25:03.487Z",
+        "resourceId": "fixture:legacy:resource-a",
+        "runId": "fixture-run-a",
+        "runState": "completed",
+        "taskId": "fixture-legacy-task-a"
+      },
+      "resourceId": "fixture:legacy:resource-a"
+    }
+  ],
+  "events": [
+    {
+      "action": "create",
+      "actor": {
+        "name": "Migration example session",
+        "role": null,
+        "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+      },
+      "afterRevision": 1,
+      "at": "2026-12-10T15:25:02.816Z",
+      "beforeRevision": 0,
+      "details": {
+        "assignmentAfter": null,
+        "assignmentBefore": null,
+        "requestId": "fixture-create-a",
+        "stateAfter": "open",
+        "stateBefore": null
+      },
+      "id": "f2d81fc8-70a2-437c-a6a4-e5642d46a334",
+      "projectId": "fixture-legacy-beads-export-v1",
+      "seq": 1,
+      "taskId": "fixture-legacy-task-a"
+    },
+    {
+      "action": "claim",
+      "actor": {
+        "name": "Migration example session",
+        "role": null,
+        "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+      },
+      "afterRevision": 2,
+      "at": "2026-12-10T15:25:03.487Z",
+      "beforeRevision": 1,
+      "details": {
+        "assignmentAfter": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "assignmentBefore": null,
+        "requestId": "fixture-claim-a",
+        "stateAfter": "in_progress",
+        "stateBefore": "open"
+      },
+      "id": "16589a3c-823f-4333-af5c-e03c1ff62bc8",
+      "projectId": "fixture-legacy-beads-export-v1",
+      "seq": 2,
+      "taskId": "fixture-legacy-task-a"
+    },
+    {
+      "action": "comment",
+      "actor": {
+        "name": "Migration example session",
+        "role": null,
+        "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+      },
+      "afterRevision": 3,
+      "at": "2026-12-10T15:25:04.165Z",
+      "beforeRevision": 2,
+      "details": {
+        "assignmentAfter": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "assignmentBefore": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "commentId": "e30dc9d1-65c5-4e49-8e97-a7cd4ce53075",
+        "kind": "note",
+        "requestId": "fixture-comment-a",
+        "stateAfter": "in_progress",
+        "stateBefore": "in_progress"
+      },
+      "id": "cfeb67bb-12b6-47ba-af69-5da5fa52cef2",
+      "projectId": "fixture-legacy-beads-export-v1",
+      "seq": 3,
+      "taskId": "fixture-legacy-task-a"
+    },
+    {
+      "action": "wait",
+      "actor": {
+        "name": "Migration example session",
+        "role": null,
+        "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+      },
+      "afterRevision": 4,
+      "at": "2026-12-10T15:25:04.866Z",
+      "beforeRevision": 3,
+      "details": {
+        "assignmentAfter": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "assignmentBefore": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "released": false,
+        "requestId": "fixture-wait-a",
+        "runId": "fixture-run-a",
+        "stateAfter": "waiting",
+        "stateBefore": "in_progress"
+      },
+      "id": "2d90f751-ae1f-4e3b-853f-2565cd2f1a63",
+      "projectId": "fixture-legacy-beads-export-v1",
+      "seq": 4,
+      "taskId": "fixture-legacy-task-a"
+    },
+    {
+      "action": "resume",
+      "actor": {
+        "name": "Migration example session",
+        "role": null,
+        "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+      },
+      "afterRevision": 5,
+      "at": "2026-12-10T15:25:05.602Z",
+      "beforeRevision": 4,
+      "details": {
+        "assignmentAfter": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "assignmentBefore": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "inspectedState": "completed",
+        "requestId": "fixture-resume-a",
+        "runId": "fixture-run-a",
+        "stateAfter": "in_progress",
+        "stateBefore": "waiting"
+      },
+      "id": "9e6211fd-bac8-4271-803e-723146359cf2",
+      "projectId": "fixture-legacy-beads-export-v1",
+      "seq": 5,
+      "taskId": "fixture-legacy-task-a"
+    },
+    {
+      "action": "create",
+      "actor": {
+        "name": "Migration example session",
+        "role": null,
+        "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+      },
+      "afterRevision": 1,
+      "at": "2026-12-10T15:25:06.327Z",
+      "beforeRevision": 0,
+      "details": {
+        "assignmentAfter": null,
+        "assignmentBefore": null,
+        "requestId": "fixture-create-b",
+        "stateAfter": "open",
+        "stateBefore": null
+      },
+      "id": "c7ffa5df-394b-4932-b83b-defcdea20709",
+      "projectId": "fixture-legacy-beads-export-v1",
+      "seq": 6,
+      "taskId": "fixture-legacy-task-b"
+    }
+  ],
+  "receipts": [
+    {
+      "at": "2026-12-10T15:25:02.816Z",
+      "digest": "10eea7f72ce36b7270a1d5af482fa4450080338931ba4206cc4fd96b1d261bc7",
+      "operation": "create",
+      "request": {
+        "actor": {
+          "name": "Migration example session",
+          "role": null,
+          "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+        },
+        "assignmentId": null,
+        "expectedRevision": null,
+        "input": {
+          "acceptance": {
+            "criterion": {
+              "description": "Storage migration only",
+              "type": "fixture"
+            }
+          },
+          "dependencies": [],
+          "id": "fixture-legacy-task-a",
+          "nextAction": "Preserve this isolated store as a portable import fixture.",
+          "priority": 2,
+          "resource": "fixture:legacy:resource-a",
+          "title": "Isolated legacy import fixture; no external task is executed"
+        },
+        "operation": "create",
+        "projectId": "fixture-legacy-beads-export-v1",
+        "targetId": null
+      },
+      "requestId": "fixture-create-a",
+      "result": {
+        "task": {
+          "id": "fixture-legacy-task-a",
+          "projectId": "fixture-legacy-beads-export-v1",
+          "revision": 1,
+          "state": "open",
+          "priority": 2,
+          "title": "Isolated legacy import fixture; no external task is executed",
+          "acceptance": {
+            "criterion": {
+              "type": "fixture",
+              "description": "Storage migration only"
+            },
+            "requiresAuthorAcceptance": false
+          },
+          "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+          "role": null,
+          "resource": "fixture:legacy:resource-a",
+          "dependencies": [],
+          "assignmentGeneration": 0,
+          "assignment": null,
+          "comments": [],
+          "run": null,
+          "runHistory": [],
+          "lastConfirmed": null,
+          "lastVerified": null,
+          "evidence": null,
+          "authorAcceptance": null,
+          "blocker": null,
+          "nextAction": "Preserve this isolated store as a portable import fixture.",
+          "createdAt": "2026-12-10T15:25:02.816Z",
+          "updatedAt": "2026-12-10T15:25:02.816Z"
+        },
+        "eventSeq": 1,
+        "requestId": "fixture-create-a"
+      },
+      "requestCanonical": "{\"actor\":{\"name\":\"Migration example session\",\"role\":null,\"sessionUuid\":\"fce3a967-b177-4bfa-bacf-778a21ed9cdd\"},\"assignmentId\":null,\"expectedRevision\":null,\"input\":{\"acceptance\":{\"criterion\":{\"description\":\"Storage migration only\",\"type\":\"fixture\"}},\"dependencies\":[],\"id\":\"fixture-legacy-task-a\",\"nextAction\":\"Preserve this isolated store as a portable import fixture.\",\"priority\":2,\"resource\":\"fixture:legacy:resource-a\",\"title\":\"Isolated legacy import fixture; no external task is executed\"},\"operation\":\"create\",\"projectId\":\"fixture-legacy-beads-export-v1\",\"targetId\":null}"
+    },
+    {
+      "at": "2026-12-10T15:25:03.487Z",
+      "digest": "1baec5cc720e7a6eca169460b595b78cdc593913dafb7b0cc35274ce7a474b1e",
+      "operation": "claim",
+      "request": {
+        "actor": {
+          "name": "Migration example session",
+          "role": null,
+          "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+        },
+        "assignmentId": null,
+        "expectedRevision": 1,
+        "input": {},
+        "operation": "claim",
+        "projectId": "fixture-legacy-beads-export-v1",
+        "targetId": "fixture-legacy-task-a"
+      },
+      "requestId": "fixture-claim-a",
+      "result": {
+        "task": {
+          "acceptance": {
+            "criterion": {
+              "description": "Storage migration only",
+              "type": "fixture"
+            },
+            "requiresAuthorAcceptance": false
+          },
+          "assignment": {
+            "id": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+            "generation": 1,
+            "holder": {
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+              "name": "Migration example session",
+              "role": null
+            },
+            "claimedAt": "2026-12-10T15:25:03.487Z",
+            "expiresAt": "2026-12-10T16:25:03.487Z"
+          },
+          "assignmentGeneration": 1,
+          "authorAcceptance": null,
+          "blocker": null,
+          "comments": [],
+          "createdAt": "2026-12-10T15:25:02.816Z",
+          "dependencies": [],
+          "evidence": null,
+          "id": "fixture-legacy-task-a",
+          "lastConfirmed": null,
+          "lastVerified": null,
+          "nextAction": "Preserve this isolated store as a portable import fixture.",
+          "priority": 2,
+          "projectId": "fixture-legacy-beads-export-v1",
+          "resource": "fixture:legacy:resource-a",
+          "revision": 2,
+          "role": null,
+          "run": null,
+          "runHistory": [],
+          "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+          "state": "in_progress",
+          "title": "Isolated legacy import fixture; no external task is executed",
+          "updatedAt": "2026-12-10T15:25:03.487Z"
+        },
+        "eventSeq": 2,
+        "requestId": "fixture-claim-a"
+      },
+      "requestCanonical": "{\"actor\":{\"name\":\"Migration example session\",\"role\":null,\"sessionUuid\":\"fce3a967-b177-4bfa-bacf-778a21ed9cdd\"},\"assignmentId\":null,\"expectedRevision\":1,\"input\":{},\"operation\":\"claim\",\"projectId\":\"fixture-legacy-beads-export-v1\",\"targetId\":\"fixture-legacy-task-a\"}"
+    },
+    {
+      "at": "2026-12-10T15:25:04.165Z",
+      "digest": "8a95656f34f5d0fb3fb7d2c689a6d33173fb414da55e55e639eda50155b7537f",
+      "operation": "comment",
+      "request": {
+        "actor": {
+          "name": "Migration example session",
+          "role": null,
+          "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+        },
+        "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "expectedRevision": 2,
+        "input": {
+          "kind": "note",
+          "text": "Legacy note: migration preserves data."
+        },
+        "operation": "comment",
+        "projectId": "fixture-legacy-beads-export-v1",
+        "targetId": "fixture-legacy-task-a"
+      },
+      "requestId": "fixture-comment-a",
+      "result": {
+        "task": {
+          "acceptance": {
+            "criterion": {
+              "description": "Storage migration only",
+              "type": "fixture"
+            },
+            "requiresAuthorAcceptance": false
+          },
+          "assignment": {
+            "claimedAt": "2026-12-10T15:25:03.487Z",
+            "expiresAt": "2026-12-10T16:25:03.487Z",
+            "generation": 1,
+            "holder": {
+              "name": "Migration example session",
+              "role": null,
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+            },
+            "id": "6ef99768-75b7-438d-b14a-2a0410120f0a"
+          },
+          "assignmentGeneration": 1,
+          "authorAcceptance": null,
+          "blocker": null,
+          "comments": [
+            {
+              "id": "e30dc9d1-65c5-4e49-8e97-a7cd4ce53075",
+              "kind": "note",
+              "text": "Legacy note: migration preserves data.",
+              "author": {
+                "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+                "name": "Migration example session",
+                "role": null
+              },
+              "createdAt": "2026-12-10T15:25:04.165Z",
+              "readBy": [],
+              "resolved": null,
+              "resolution": null
+            }
+          ],
+          "createdAt": "2026-12-10T15:25:02.816Z",
+          "dependencies": [],
+          "evidence": null,
+          "id": "fixture-legacy-task-a",
+          "lastConfirmed": null,
+          "lastVerified": null,
+          "nextAction": "Preserve this isolated store as a portable import fixture.",
+          "priority": 2,
+          "projectId": "fixture-legacy-beads-export-v1",
+          "resource": "fixture:legacy:resource-a",
+          "revision": 3,
+          "role": null,
+          "run": null,
+          "runHistory": [],
+          "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+          "state": "in_progress",
+          "title": "Isolated legacy import fixture; no external task is executed",
+          "updatedAt": "2026-12-10T15:25:04.165Z"
+        },
+        "eventSeq": 3,
+        "requestId": "fixture-comment-a"
+      },
+      "requestCanonical": "{\"actor\":{\"name\":\"Migration example session\",\"role\":null,\"sessionUuid\":\"fce3a967-b177-4bfa-bacf-778a21ed9cdd\"},\"assignmentId\":\"6ef99768-75b7-438d-b14a-2a0410120f0a\",\"expectedRevision\":2,\"input\":{\"kind\":\"note\",\"text\":\"Legacy note: migration preserves data.\"},\"operation\":\"comment\",\"projectId\":\"fixture-legacy-beads-export-v1\",\"targetId\":\"fixture-legacy-task-a\"}"
+    },
+    {
+      "at": "2026-12-10T15:25:04.866Z",
+      "digest": "f8ca91e6c5a3e8c3782cc8d607ac06f9b71d748c4fa570e0593ddcb67c1c70ae",
+      "operation": "wait",
+      "request": {
+        "actor": {
+          "name": "Migration example session",
+          "role": null,
+          "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+        },
+        "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "expectedRevision": 3,
+        "input": {
+          "inspection": {
+            "instance": {
+              "runnerId": "no-external-process",
+              "runnerKind": "unit-fixture"
+            },
+            "observedAt": "2026-12-10T15:25:04.482Z",
+            "receiptRef": "fixture:legacy-run-a",
+            "resourceId": "fixture:legacy:resource-a",
+            "runId": "fixture-run-a",
+            "startedAt": "2026-12-10T15:25:04.482Z",
+            "state": "running"
+          },
+          "nextAction": "Inspect the inert fixture record.",
+          "release": false,
+          "run": {
+            "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+            "commandDigest": "13db613209bbf329b131ae30692037a5a393e92d69992e59a885b2ef42ab8f33",
+            "instance": {
+              "runnerId": "no-external-process",
+              "runnerKind": "unit-fixture"
+            },
+            "receiptRef": "fixture:legacy-run-a",
+            "resourceId": "fixture:legacy:resource-a",
+            "runId": "fixture-run-a"
+          }
+        },
+        "operation": "wait",
+        "projectId": "fixture-legacy-beads-export-v1",
+        "targetId": "fixture-legacy-task-a"
+      },
+      "requestId": "fixture-wait-a",
+      "result": {
+        "task": {
+          "acceptance": {
+            "criterion": {
+              "description": "Storage migration only",
+              "type": "fixture"
+            },
+            "requiresAuthorAcceptance": false
+          },
+          "assignment": {
+            "claimedAt": "2026-12-10T15:25:03.487Z",
+            "expiresAt": "2026-12-10T16:25:03.487Z",
+            "generation": 1,
+            "holder": {
+              "name": "Migration example session",
+              "role": null,
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+            },
+            "id": "6ef99768-75b7-438d-b14a-2a0410120f0a"
+          },
+          "assignmentGeneration": 1,
+          "authorAcceptance": null,
+          "blocker": null,
+          "comments": [
+            {
+              "author": {
+                "name": "Migration example session",
+                "role": null,
+                "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+              },
+              "createdAt": "2026-12-10T15:25:04.165Z",
+              "id": "e30dc9d1-65c5-4e49-8e97-a7cd4ce53075",
+              "kind": "note",
+              "readBy": [],
+              "resolution": null,
+              "resolved": null,
+              "text": "Legacy note: migration preserves data."
+            }
+          ],
+          "createdAt": "2026-12-10T15:25:02.816Z",
+          "dependencies": [],
+          "evidence": null,
+          "id": "fixture-legacy-task-a",
+          "lastConfirmed": {
+            "action": "operation_running",
+            "factualAt": "2026-12-10T15:25:04.482Z",
+            "observedAt": "2026-12-10T15:25:04.482Z",
+            "recordedAt": "2026-12-10T15:25:04.866Z",
+            "evidence": "fixture:legacy-run-a",
+            "runId": "fixture-run-a",
+            "by": {
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+              "name": "Migration example session",
+              "role": null
+            }
+          },
+          "lastVerified": null,
+          "nextAction": "Inspect the inert fixture record.",
+          "priority": 2,
+          "projectId": "fixture-legacy-beads-export-v1",
+          "resource": "fixture:legacy:resource-a",
+          "revision": 4,
+          "role": null,
+          "run": {
+            "runId": "fixture-run-a",
+            "resourceId": "fixture:legacy:resource-a",
+            "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+            "instance": {
+              "runnerKind": "unit-fixture",
+              "runnerId": "no-external-process"
+            },
+            "commandDigest": "13db613209bbf329b131ae30692037a5a393e92d69992e59a885b2ef42ab8f33",
+            "receiptRef": "fixture:legacy-run-a",
+            "state": "running",
+            "linkedAt": "2026-12-10T15:25:04.866Z",
+            "inspection": {
+              "runId": "fixture-run-a",
+              "resourceId": "fixture:legacy:resource-a",
+              "instance": {
+                "runnerKind": "unit-fixture",
+                "runnerId": "no-external-process"
+              },
+              "state": "running",
+              "startedAt": "2026-12-10T15:25:04.482Z",
+              "observedAt": "2026-12-10T15:25:04.482Z",
+              "receiptRef": "fixture:legacy-run-a",
+              "recordedAt": "2026-12-10T15:25:04.866Z"
+            }
+          },
+          "runHistory": [],
+          "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+          "state": "waiting",
+          "title": "Isolated legacy import fixture; no external task is executed",
+          "updatedAt": "2026-12-10T15:25:04.866Z"
+        },
+        "eventSeq": 4,
+        "requestId": "fixture-wait-a"
+      },
+      "requestCanonical": "{\"actor\":{\"name\":\"Migration example session\",\"role\":null,\"sessionUuid\":\"fce3a967-b177-4bfa-bacf-778a21ed9cdd\"},\"assignmentId\":\"6ef99768-75b7-438d-b14a-2a0410120f0a\",\"expectedRevision\":3,\"input\":{\"inspection\":{\"instance\":{\"runnerId\":\"no-external-process\",\"runnerKind\":\"unit-fixture\"},\"observedAt\":\"2026-12-10T15:25:04.482Z\",\"receiptRef\":\"fixture:legacy-run-a\",\"resourceId\":\"fixture:legacy:resource-a\",\"runId\":\"fixture-run-a\",\"startedAt\":\"2026-12-10T15:25:04.482Z\",\"state\":\"running\"},\"nextAction\":\"Inspect the inert fixture record.\",\"release\":false,\"run\":{\"assignmentId\":\"6ef99768-75b7-438d-b14a-2a0410120f0a\",\"commandDigest\":\"13db613209bbf329b131ae30692037a5a393e92d69992e59a885b2ef42ab8f33\",\"instance\":{\"runnerId\":\"no-external-process\",\"runnerKind\":\"unit-fixture\"},\"receiptRef\":\"fixture:legacy-run-a\",\"resourceId\":\"fixture:legacy:resource-a\",\"runId\":\"fixture-run-a\"}},\"operation\":\"wait\",\"projectId\":\"fixture-legacy-beads-export-v1\",\"targetId\":\"fixture-legacy-task-a\"}"
+    },
+    {
+      "at": "2026-12-10T15:25:05.602Z",
+      "digest": "8d9f0fcb9fac206a4b1f87b36a42c66efea7ff70a73f1702412806762821f681",
+      "operation": "resume",
+      "request": {
+        "actor": {
+          "name": "Migration example session",
+          "role": null,
+          "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+        },
+        "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+        "expectedRevision": 4,
+        "input": {
+          "inspection": {
+            "exitCode": 0,
+            "finishedAt": "2026-12-10T15:25:05.202Z",
+            "instance": {
+              "runnerId": "no-external-process",
+              "runnerKind": "unit-fixture"
+            },
+            "observedAt": "2026-12-10T15:25:05.202Z",
+            "receiptRef": "fixture:legacy-run-a",
+            "resourceId": "fixture:legacy:resource-a",
+            "runId": "fixture-run-a",
+            "startedAt": "2026-12-10T15:25:04.482Z",
+            "state": "completed"
+          }
+        },
+        "operation": "resume",
+        "projectId": "fixture-legacy-beads-export-v1",
+        "targetId": "fixture-legacy-task-a"
+      },
+      "requestId": "fixture-resume-a",
+      "result": {
+        "task": {
+          "acceptance": {
+            "criterion": {
+              "description": "Storage migration only",
+              "type": "fixture"
+            },
+            "requiresAuthorAcceptance": false
+          },
+          "assignment": {
+            "claimedAt": "2026-12-10T15:25:03.487Z",
+            "expiresAt": "2026-12-10T16:25:03.487Z",
+            "generation": 1,
+            "holder": {
+              "name": "Migration example session",
+              "role": null,
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+            },
+            "id": "6ef99768-75b7-438d-b14a-2a0410120f0a"
+          },
+          "assignmentGeneration": 1,
+          "authorAcceptance": null,
+          "blocker": null,
+          "comments": [
+            {
+              "author": {
+                "name": "Migration example session",
+                "role": null,
+                "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+              },
+              "createdAt": "2026-12-10T15:25:04.165Z",
+              "id": "e30dc9d1-65c5-4e49-8e97-a7cd4ce53075",
+              "kind": "note",
+              "readBy": [],
+              "resolution": null,
+              "resolved": null,
+              "text": "Legacy note: migration preserves data."
+            }
+          ],
+          "createdAt": "2026-12-10T15:25:02.816Z",
+          "dependencies": [],
+          "evidence": null,
+          "id": "fixture-legacy-task-a",
+          "lastConfirmed": {
+            "action": "operation_completed",
+            "factualAt": "2026-12-10T15:25:05.202Z",
+            "observedAt": "2026-12-10T15:25:05.202Z",
+            "recordedAt": "2026-12-10T15:25:05.602Z",
+            "evidence": "fixture:legacy-run-a",
+            "runId": "fixture-run-a",
+            "by": {
+              "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+              "name": "Migration example session",
+              "role": null
+            }
+          },
+          "lastVerified": null,
+          "nextAction": "Verify the existing operation result against the task criterion.",
+          "priority": 2,
+          "projectId": "fixture-legacy-beads-export-v1",
+          "resource": "fixture:legacy:resource-a",
+          "revision": 5,
+          "role": null,
+          "run": {
+            "assignmentId": "6ef99768-75b7-438d-b14a-2a0410120f0a",
+            "commandDigest": "13db613209bbf329b131ae30692037a5a393e92d69992e59a885b2ef42ab8f33",
+            "inspection": {
+              "runId": "fixture-run-a",
+              "resourceId": "fixture:legacy:resource-a",
+              "instance": {
+                "runnerKind": "unit-fixture",
+                "runnerId": "no-external-process"
+              },
+              "state": "completed",
+              "startedAt": "2026-12-10T15:25:04.482Z",
+              "finishedAt": "2026-12-10T15:25:05.202Z",
+              "observedAt": "2026-12-10T15:25:05.202Z",
+              "receiptRef": "fixture:legacy-run-a",
+              "exitCode": 0,
+              "recordedAt": "2026-12-10T15:25:05.602Z"
+            },
+            "instance": {
+              "runnerId": "no-external-process",
+              "runnerKind": "unit-fixture"
+            },
+            "linkedAt": "2026-12-10T15:25:04.866Z",
+            "receiptRef": "fixture:legacy-run-a",
+            "resourceId": "fixture:legacy:resource-a",
+            "runId": "fixture-run-a",
+            "state": "completed"
+          },
+          "runHistory": [],
+          "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+          "state": "in_progress",
+          "title": "Isolated legacy import fixture; no external task is executed",
+          "updatedAt": "2026-12-10T15:25:05.602Z"
+        },
+        "eventSeq": 5,
+        "requestId": "fixture-resume-a"
+      },
+      "requestCanonical": "{\"actor\":{\"name\":\"Migration example session\",\"role\":null,\"sessionUuid\":\"fce3a967-b177-4bfa-bacf-778a21ed9cdd\"},\"assignmentId\":\"6ef99768-75b7-438d-b14a-2a0410120f0a\",\"expectedRevision\":4,\"input\":{\"inspection\":{\"exitCode\":0,\"finishedAt\":\"2026-12-10T15:25:05.202Z\",\"instance\":{\"runnerId\":\"no-external-process\",\"runnerKind\":\"unit-fixture\"},\"observedAt\":\"2026-12-10T15:25:05.202Z\",\"receiptRef\":\"fixture:legacy-run-a\",\"resourceId\":\"fixture:legacy:resource-a\",\"runId\":\"fixture-run-a\",\"startedAt\":\"2026-12-10T15:25:04.482Z\",\"state\":\"completed\"}},\"operation\":\"resume\",\"projectId\":\"fixture-legacy-beads-export-v1\",\"targetId\":\"fixture-legacy-task-a\"}"
+    },
+    {
+      "at": "2026-12-10T15:25:06.327Z",
+      "digest": "8b1ca7d53cb612efde3f4f7689ac183f27391ac7c7aeb7e9a55698042f6e5a0f",
+      "operation": "create",
+      "request": {
+        "actor": {
+          "name": "Migration example session",
+          "role": null,
+          "sessionUuid": "fce3a967-b177-4bfa-bacf-778a21ed9cdd"
+        },
+        "assignmentId": null,
+        "expectedRevision": null,
+        "input": {
+          "acceptance": {
+            "criterion": {
+              "description": "Storage migration only",
+              "type": "fixture"
+            }
+          },
+          "dependencies": [
+            "fixture-legacy-task-a"
+          ],
+          "id": "fixture-legacy-task-b",
+          "resource": null,
+          "title": "Dependent isolated fixture task"
+        },
+        "operation": "create",
+        "projectId": "fixture-legacy-beads-export-v1",
+        "targetId": null
+      },
+      "requestId": "fixture-create-b",
+      "result": {
+        "task": {
+          "id": "fixture-legacy-task-b",
+          "projectId": "fixture-legacy-beads-export-v1",
+          "revision": 1,
+          "state": "open",
+          "priority": 2,
+          "title": "Dependent isolated fixture task",
+          "acceptance": {
+            "criterion": {
+              "type": "fixture",
+              "description": "Storage migration only"
+            },
+            "requiresAuthorAcceptance": false
+          },
+          "source": "agent:fce3a967-b177-4bfa-bacf-778a21ed9cdd",
+          "role": null,
+          "resource": null,
+          "dependencies": [
+            "fixture-legacy-task-a"
+          ],
+          "assignmentGeneration": 0,
+          "assignment": null,
+          "comments": [],
+          "run": null,
+          "runHistory": [],
+          "lastConfirmed": null,
+          "lastVerified": null,
+          "evidence": null,
+          "authorAcceptance": null,
+          "blocker": null,
+          "nextAction": "",
+          "createdAt": "2026-12-10T15:25:06.327Z",
+          "updatedAt": "2026-12-10T15:25:06.327Z"
+        },
+        "eventSeq": 6,
+        "requestId": "fixture-create-b"
+      },
+      "requestCanonical": "{\"actor\":{\"name\":\"Migration example session\",\"role\":null,\"sessionUuid\":\"fce3a967-b177-4bfa-bacf-778a21ed9cdd\"},\"assignmentId\":null,\"expectedRevision\":null,\"input\":{\"acceptance\":{\"criterion\":{\"description\":\"Storage migration only\",\"type\":\"fixture\"}},\"dependencies\":[\"fixture-legacy-task-a\"],\"id\":\"fixture-legacy-task-b\",\"resource\":null,\"title\":\"Dependent isolated fixture task\"},\"operation\":\"create\",\"projectId\":\"fixture-legacy-beads-export-v1\",\"targetId\":null}"
+    }
+  ]
+}

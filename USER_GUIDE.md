@@ -1,0 +1,173 @@
+# NOMERA Shift user guide
+
+[Overview](README.md) · [Daily checks](#daily-checks) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
+
+## Your first project
+
+You will write a title, prove that the file contains exactly five bytes and see a second task become available. Everything stays in a disposable project beside the source checkout. The exercise uses one session so you can follow both the producer's and the worker's decisions.
+
+Complete [Run from source](README.md#run-from-source) first. Use a fresh terminal in the source directory for the whole exercise. Each command should return `"ok":true` unless the step says otherwise. Stop at an error and check [common problems](#common-problems). Never run the example IDs against a shared project.
+
+### 1. Make a separate directory and identity
+
+Pick **one** block. It creates a unique folder, sets a session ID and names this practice worker `artist`. These identity settings last for this terminal. In a real project use the identity assigned to your own session.
+
+**macOS or Linux shell**
+
+```sh
+Demo=$(node -p "require('node:fs').mkdtempSync(require('node:path').resolve('..','shift-demo-'))")
+export NOMERA_SHIFT_SESSION_ID="$(node -p "require('node:crypto').randomUUID()")"
+export NOMERA_SHIFT_AGENT=artist
+printf '%s\n' "$Demo" "$NOMERA_SHIFT_SESSION_ID"
+```
+
+**Windows PowerShell**
+
+```powershell
+$Demo = node -p "require('node:fs').mkdtempSync(require('node:path').resolve('..','shift-demo-'))"
+$env:NOMERA_SHIFT_SESSION_ID = [guid]::NewGuid().ToString()
+$env:NOMERA_SHIFT_AGENT = "artist"
+$Demo
+$env:NOMERA_SHIFT_SESSION_ID
+```
+
+Check the printed folder and UUID. All remaining commands work in both shells. Keep the quotes around `"$Demo"` so paths containing spaces work.
+
+```sh
+node bin/nomera-shift.mjs init --id lighthouse --project "$Demo"
+node bin/nomera-shift.mjs doctor --project "$Demo"
+node bin/nomera-shift.mjs brief --project "$Demo"
+node bin/nomera-shift.mjs changes --project "$Demo"
+```
+
+Expect `projectId` to be `lighthouse` and the first brief to have `total: 0`. Doctor checks file metadata. Its `SQLITE_NOT_OPENED` means that this diagnostic did not open the database. The successful brief reads the task store.
+
+**Save the `point` string from `changes`.** The first call sets a baseline. You will use it in step 5 to see what happened since this empty project.
+
+### 2. Give the worker a clear finish line
+
+The title must be lowercase `hello` with no trailing newline. Its SHA-256 is fixed before work starts. A second task needs someone to judge the title's placement on screen.
+
+```sh
+node bin/nomera-shift.mjs task create --id title --title "Write the title" --acceptance "Five bytes, hello, no newline" --artifact title.txt --sha256 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 --request-id create-title --project "$Demo"
+node bin/nomera-shift.mjs task create --id preview --title "Check the title screen" --acceptance "Reviewer confirms placement" --depends-on title --request-id create-preview --project "$Demo"
+node bin/nomera-shift.mjs blockers --task preview --project "$Demo"
+node bin/nomera-shift.mjs task next --project "$Demo"
+```
+
+Both tasks are `open`. The blocker path `["preview","title"]` explains why only `title` is ready. Look for `task.id` equal to `title`, `revision` equal to `1` and `assignment` equal to `null` in the recommendation.
+
+### 3. Take responsibility
+
+```sh
+node bin/nomera-shift.mjs task claim title --revision 1 --request-id claim-title --project "$Demo"
+node bin/nomera-shift.mjs brief --me --project "$Demo"
+node bin/nomera-shift.mjs task show title --project "$Demo"
+```
+
+The task is now `in_progress`. Match `task.assignment.holderId` to the UUID you printed. Save the assignment ID, generation and expiry if you need to continue later. In a shared project another worker can win the claim. Read the current card after any conflict.
+
+### 4. Produce the file and verify it
+
+This Node command writes the agreed bytes to a **new** file. It prints nothing on success and refuses to overwrite an existing file.
+
+```sh
+node -e "require('node:fs').writeFileSync(require('node:path').join(process.argv[1], 'title.txt'), 'hello', {flag:'wx'})" "$Demo"
+node bin/nomera-shift.mjs task verify title --project "$Demo"
+```
+
+Check `bytes: 5` and the agreed hash. Copy the full `verificationRef` value, including `verification:`. The response says `requestRecorded: false`. Keep the reference directly.
+
+Replace `VERIFICATION_REF` inside the quotes with that value. Run the next commands while the same assignment and revision are current.
+
+```sh
+node bin/nomera-shift.mjs task finish title --evidence "VERIFICATION_REF" --request-id finish-title --project "$Demo"
+node bin/nomera-shift.mjs task show title --project "$Demo"
+node bin/nomera-shift.mjs task next --project "$Demo"
+```
+
+**Success means `title` is `completed` and `task next` offers `preview`.** Leave `preview` open. Its acceptance needs visual evidence and an authorized reviewer. This practice project contains neither a game nor a configured reviewer.
+
+### 5. Check what changed
+
+Replace `POINT` with the string saved in step 1.
+
+```sh
+node bin/nomera-shift.mjs changes --after "POINT" --project "$Demo"
+node bin/nomera-shift.mjs request show claim-title --project "$Demo"
+node bin/nomera-shift.mjs task show title --project "$Demo"
+```
+
+Look for the two creations, the claim and technical acceptance. The claim receipt still reports `in_progress` while the current card reports `completed`. The receipt answers “What did my request do?” The card answers “What is true now?”
+
+If `changes` returns a `page`, follow it as described below. Keep the final `point` for your next check. When finished, close this practice terminal to discard the identity settings. Remove only the unique `shift-demo-…` folder printed in step 1 if you no longer need it. The source checkout is separate.
+
+## Daily checks
+
+For an existing project, use the CLI and identity supplied by its administrator. In the tables below, append the command words to your CLI entry and supply `--project PATH`. Replace uppercase operands with real values. For example, from a source checkout, `brief --task ID` becomes `node bin/nomera-shift.mjs brief --task ID --project "PATH"`.
+
+| Question | Command | What to look for |
+| --- | --- | --- |
+| What matters today? | `brief` | Goal, current priority, pending operations and blocked work. A null goal is unset. |
+| What is mine? | `brief --me` | Tasks for this session UUID. A new session may have a different view. |
+| Who covers testing? | `role list`, then `role show ROLE` and `brief --role ROLE` | Role instructions, assignments, expiry and the queue. Confirm actual activity separately. |
+| Where did this task stop? | `brief --task ID`, then `task show ID` | Progress, next action, questions, operation ID and evidence. |
+| Why is delivery waiting? | `blockers --task ID` | Follow each path to its cause, responsible holder and action. Check shared resources and pending runs. |
+| What can move in parallel? | `blockers`, then `task next` | Check candidate eligibility and project permissions before claiming. |
+| Which task had that run? | `task list --run-id RUN_ID` | Check whether the match is current or historical. `task list --literal TEXT` searches IDs and titles with case preserved. |
+| Which decisions need me? | `task list --state awaiting_author` | Inspect each criterion and evidence. Check questions on active tasks and the project's configured owner channel too. |
+
+### Follow changes without losing a page
+
+1. Choose one scope. Use the whole project or one of `--task ID`, `--role ROLE` or `--me`. Start with `changes` and retain the final `point` with the project, caller and scope.
+2. On the next check use `changes --after POINT`. A `page` value means more results remain, even if `items` is empty. Continue with `changes --page PAGE`, keeping the same caller and selector. Omit `--after` on continuation calls.
+3. Save a new point **only after processing the last page**. After interruption restart from the previous complete point. Expect possible repeats. On a history gap inspect `history --task ID --after-seq 0` and follow `nextSeq` before taking a fresh baseline.
+
+Each interval has a fixed journal boundary, `through`. Current lease observations can change as you read. Renewals can replace progress without a new event. Expiry can happen without any write. Read the current task before making a decision.
+
+## Team workflow
+
+**Plan a handoff.** Give each output its own task, acceptance criterion and next action. Use `--depends-on ID` for a real prerequisite, `--role ROLE` for routing and `--resource ID` for exclusive use of a configured resource. Keep independent work separate so one delayed build does not stop unrelated tasks.
+
+**Choose how to check the result.**
+
+| Result | Agree before work | Who acts next |
+| --- | --- | --- |
+| Exact file or installed inventory | `--artifact PATH --sha256 HASH` or `--deployment ID` | Holder runs `task verify ID` and uses the returned `verificationRef`. |
+| Judgment such as visual quality | Written acceptance criterion and supporting artifact | Authorized reviewer records a reasoned `task review`. The holder uses the accepted `reviewRef` for finish. |
+| Independent code review | Pin the subject path, hash, revision and authors at creation | A qualified independent reviewer checks those bytes. See [independent review](docs/agent-guide.md#independent-review-of-an-exact-subject). |
+| Final owner approval | Add `--requires-author-acceptance` and configure the decision maker | After technical finish, the task waits in `awaiting_author` until the authorized author records a decision. |
+
+**Keep the next person informed.** The holder records progress, durable evidence and the next step with `task renew`. Use `task edit` to record a blocker. A comment alone leaves the task state unchanged.
+
+**Ask and answer a question.** Use a distinct request ID for each action. Replace `ID` with the task ID.
+
+1. Ask with `task comment ID --question --text "Should the title end with a newline?"`. Use the returned `result.commentId` as `QUESTION_ID`.
+2. Acknowledge it with `task question-read ID QUESTION_ID`. The question stays open and prevents completion.
+3. Once the answer is confirmed, record it and its source with `task question-resolve ID QUESTION_ID --text "The agreed five-byte criterion excludes a final newline."`. Check `task show ID` to confirm the question is resolved.
+
+**Example handoff.** “The title file passed verification. The preview build is still running. Continue by inspecting its original run, then capture the title at 1280 × 720.” Include the actual project, task ID, revision, request ID, run ID and evidence reference with that note. Use `task transfer` for a known successor or `task release` when leaving work for the queue. The original run stays linked. See [handoff commands](docs/agent-guide.md#3-questions-and-assignment-transfer).
+
+## When a session disappears
+
+Start with the exact task. Check the current holder, lease, operation, progress source and latest evidence. An earlier plan can survive a reopen or transfer. Compare it with the current criterion and recent history before using it. A brief looks back up to 2,048 task events. A `progress.historyGap` calls for a history check.
+
+| Situation | Safe next step |
+| --- | --- |
+| Another session still holds a live assignment | Coordinate with that holder. Continue independent work. |
+| The assignment expired | Check `brief --takeovers` and the individual task. A permitted successor uses its own identity and the observed revision, assignment and generation. |
+| The command response was lost | Inspect `request show REQUEST_ID` and `task show ID`. Preserve the original inputs. A missing receipt leaves the outcome unresolved. |
+| A run exists, even after expiry or release | Inspect the **same run**. Use the authorized resume path. Until the outcome is known, avoid a second launch. |
+| A task is cancelled, blocked or awaiting its author | Inspect the dependency and obtain a real resolution. These states can still hold up dependent work. |
+
+## Common problems
+
+| Symptom | What to do |
+| --- | --- |
+| CLI does not recognize `brief` | Inspect `--help` on the actual entry. Use `task list` and `task show ID` on older versions. |
+| `task next` has no suggestion | Check filters, role capacity, dependencies, leases and pending operations. The project may still have work. |
+| Verification fails | Check the agreed path, bytes, encoding and trailing newline. Preserve the agreed hash. |
+| `finish` is refused | Check current ownership, questions, dependencies, run state, changed evidence and reviewer authority. Read the exact refusal. |
+| A response looks incomplete | Follow the [continuation rules](AGENTS.md#read-the-rest) before concluding that data is absent. |
+
+[Agent instructions](AGENTS.md) · [Administrator guide](ADMIN_GUIDE.md) · [Detailed command examples](docs/agent-guide.md)

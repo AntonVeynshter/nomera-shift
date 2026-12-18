@@ -1,0 +1,8 @@
+{"version":2,"width":104,"height":27,"title":"NOMERA Shift · CLI handoff demo (session IDs replaced)","command":"node bin/nomera-shift.mjs demo"}
+[0.779,"o","{\"session\":\"A\",\"client\":54797,\"run\":\"run-676acfb63c5968987f553316ffeee9dbc3fed1adc0ce7b91f88aabaea999aad6\",\"workload\":54806,\"started\":\"2026-12-18T12:56:20.141Z\"}\r\n"]
+[1.259,"o","{\"clientA\":\"exited\",\"workload\":54806,\"blocksAfterExit\":16}\r\n"]
+[1.413,"o","{\"session\":\"B\",\"client\":54813,\"run\":\"run-676acfb63c5968987f553316ffeee9dbc3fed1adc0ce7b91f88aabaea999aad6\",\"resource\":\"worker\",\"refused\":\"ASSIGNMENT_NOT_EXPIRED\"}\r\n"]
+[10.415,"o","{\"assignment\":\"expired\",\"generation\":2,\"holder\":\"B\"}\r\n"]
+[10.651,"o","{\"run\":\"run-676acfb63c5968987f553316ffeee9dbc3fed1adc0ce7b91f88aabaea999aad6\",\"observed\":\"running\"}\r\n"]
+[15.595,"o","{\"run\":\"run-676acfb63c5968987f553316ffeee9dbc3fed1adc0ce7b91f88aabaea999aad6\",\"observed\":\"completed\"}\r\n"]
+[15.701,"o","{\"run\":\"run-676acfb63c5968987f553316ffeee9dbc3fed1adc0ce7b91f88aabaea999aad6\",\"entries\":1,\"starts\":1,\"workload\":54806,\"files\":32,\"sha256\":\"f9bf78ffa231929816c572c6ad4f3f48ee0a91db9bd1f9ce05c6ce5ed08d8a59\",\"verified\":65,\"task\":\"completed\"}\r\n"]

@@ -1,0 +1,8 @@
+.nomera-shift/
+node_modules/
+dist/
+coverage/
+*.log
+*.tgz
+*.zip
+.DS_Store

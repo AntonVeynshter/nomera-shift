@@ -1,0 +1,420 @@
+{
+  "schemaVersion": 1,
+  "basis": {
+    "ledgerSourceSha256": "a80035ab42583cbe2f5e76502deb7a771b815cded681a78bf968f739c884985a",
+    "generatedBy": "importUsage on synthetic OpenAI records",
+    "measurementScope": "fixture only; no provider/model call"
+  },
+  "source": {
+    "id": "one",
+    "adapter": "openai-api",
+    "path": "data/source.json",
+    "scopeId": "test-account",
+    "format": "jsonl",
+    "context": {
+      "phase": "development"
+    }
+  },
+  "input": [
+    {
+      "type": "response.completed",
+      "response": {
+        "id": "legacy-final",
+        "model": "fixture-model",
+        "created_at": 1767323045,
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 3,
+          "total_tokens": 13,
+          "input_tokens_details": {
+            "cached_tokens": 2,
+            "cache_write_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "response.in_progress",
+      "response": {
+        "id": "legacy-partial",
+        "model": "fixture-model",
+        "created_at": 1767323045,
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 0,
+          "total_tokens": 10,
+          "input_tokens_details": {
+            "cached_tokens": 2,
+            "cache_write_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        }
+      }
+    }
+  ],
+  "rows": [
+    {
+      "id": "9daa129fcf92ed2590ca3b6bc8f411fcfa1300012b5e6b4c647ba66ddb6f7983",
+      "event": {
+        "schemaVersion": 1,
+        "id": "9daa129fcf92ed2590ca3b6bc8f411fcfa1300012b5e6b4c647ba66ddb6f7983",
+        "projectId": "ledger-test",
+        "provider": "openai",
+        "model": "fixture-model",
+        "client": "openai-api",
+        "agentId": null,
+        "sessionId": null,
+        "role": null,
+        "taskId": null,
+        "runId": null,
+        "attemptId": null,
+        "machineId": null,
+        "phase": "development",
+        "serviceTier": null,
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "observedAt": "2026-01-02T03:04:05.000Z",
+        "status": "final",
+        "granularity": "request",
+        "overlapKey": null,
+        "revision": null,
+        "metrics": {
+          "inputTokens": {
+            "value": "10",
+            "quality": "measured"
+          },
+          "outputTokens": {
+            "value": "3",
+            "quality": "measured"
+          },
+          "cacheReadTokens": {
+            "value": "2",
+            "quality": "measured"
+          },
+          "cacheWriteTokens": {
+            "value": "0",
+            "quality": "measured"
+          },
+          "uncachedInputTokens": {
+            "value": "8",
+            "quality": "measured"
+          },
+          "reasoningTokens": {
+            "value": "0",
+            "quality": "measured"
+          },
+          "modelCalls": {
+            "value": "1",
+            "quality": "measured"
+          },
+          "toolCalls": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "backendDispatches": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "serviceRequests": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "workloadStarts": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "toolRequestBytes": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "toolResponseBytes": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "durationMs": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "totalTokens": {
+            "value": "13",
+            "quality": "measured"
+          },
+          "toolInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "promptInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "candidateOutputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "cacheWrite5mTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "cacheWrite1hTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "audioInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "audioOutputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "imageInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "imageOutputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "nonCacheReadInputTokens": {
+            "value": "8",
+            "quality": "measured"
+          },
+          "reportedTotalTokens": {
+            "value": "13",
+            "quality": "measured"
+          },
+          "cacheWrite12hTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "cacheWrite30mTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          }
+        },
+        "source": {
+          "adapter": "openai-api",
+          "version": "1",
+          "scopeId": "test-account",
+          "requestId": "legacy-final",
+          "sourceId": "one",
+          "schema": "openai/responses-v1",
+          "scope": null,
+          "serviceTierSource": null,
+          "cumulative": false,
+          "order": 1
+        },
+        "rawUsage": {
+          "input_tokens": "10",
+          "output_tokens": "3",
+          "input_tokens_details.cached_tokens": "2",
+          "input_tokens_details.cache_write_tokens": "0",
+          "output_tokens_details.reasoning_tokens": "0",
+          "total_tokens": "13"
+        }
+      },
+      "fingerprint": "f107cb486f8902be2ee04e61b1589313f20f6411f88ac3a18d751172ddbcf533"
+    },
+    {
+      "id": "ded7b2e997c9e9b018ee2496cef31d3b3f5edf8dab9497e7a2b5c4e01dba9e14",
+      "event": {
+        "schemaVersion": 1,
+        "id": "ded7b2e997c9e9b018ee2496cef31d3b3f5edf8dab9497e7a2b5c4e01dba9e14",
+        "projectId": "ledger-test",
+        "provider": "openai",
+        "model": "fixture-model",
+        "client": "openai-api",
+        "agentId": null,
+        "sessionId": null,
+        "role": null,
+        "taskId": null,
+        "runId": null,
+        "attemptId": null,
+        "machineId": null,
+        "phase": "development",
+        "serviceTier": null,
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "observedAt": "2026-01-02T03:04:05.000Z",
+        "status": "partial",
+        "granularity": "request",
+        "overlapKey": null,
+        "revision": null,
+        "metrics": {
+          "inputTokens": {
+            "value": "10",
+            "quality": "measured"
+          },
+          "outputTokens": {
+            "value": "0",
+            "quality": "measured"
+          },
+          "cacheReadTokens": {
+            "value": "2",
+            "quality": "measured"
+          },
+          "cacheWriteTokens": {
+            "value": "0",
+            "quality": "measured"
+          },
+          "uncachedInputTokens": {
+            "value": "8",
+            "quality": "measured"
+          },
+          "reasoningTokens": {
+            "value": "0",
+            "quality": "measured"
+          },
+          "modelCalls": {
+            "value": "1",
+            "quality": "measured"
+          },
+          "toolCalls": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "backendDispatches": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "serviceRequests": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "workloadStarts": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "toolRequestBytes": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "toolResponseBytes": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "durationMs": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "totalTokens": {
+            "value": "10",
+            "quality": "measured"
+          },
+          "toolInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "promptInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "candidateOutputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "cacheWrite5mTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "cacheWrite1hTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "audioInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "audioOutputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "imageInputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "imageOutputTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "nonCacheReadInputTokens": {
+            "value": "8",
+            "quality": "measured"
+          },
+          "reportedTotalTokens": {
+            "value": "10",
+            "quality": "measured"
+          },
+          "cacheWrite12hTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          },
+          "cacheWrite30mTokens": {
+            "value": null,
+            "quality": "unknown",
+            "reason": "NOT_REPORTED"
+          }
+        },
+        "source": {
+          "adapter": "openai-api",
+          "version": "1",
+          "scopeId": "test-account",
+          "requestId": "legacy-partial",
+          "sourceId": "one",
+          "schema": "openai/responses-v1",
+          "scope": null,
+          "serviceTierSource": null,
+          "cumulative": false,
+          "order": 2
+        },
+        "rawUsage": {
+          "input_tokens": "10",
+          "output_tokens": "0",
+          "input_tokens_details.cached_tokens": "2",
+          "input_tokens_details.cache_write_tokens": "0",
+          "output_tokens_details.reasoning_tokens": "0",
+          "total_tokens": "10"
+        }
+      },
+      "fingerprint": "edd96a9c8cc7ab47580e4eb758af8db1a641f08b8045aec1e139e1006c6c16af"
+    }
+  ]
+}
