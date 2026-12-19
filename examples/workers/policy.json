@@ -1,0 +1,263 @@
+{
+  "projectId": "example",
+  "root": "/absolute/path/to/project",
+  "mode": "local-only",
+  "parallel": 2,
+  "budget": {
+    "day": 500000,
+    "month": 2000000,
+    "resetHour": 0,
+    "resetDay": 1
+  },
+  "providers": [
+    {
+      "id": "workstation",
+      "wire": "local",
+      "family": "local",
+      "model": "select-workstation",
+      "endpoint": "http://127.0.0.1:11434/v1",
+      "priceId": "tariff-workstation",
+      "window": 32768,
+      "output": 1024,
+      "rpm": 10,
+      "parallel": 1,
+      "features": []
+    },
+    {
+      "id": "responses",
+      "wire": "openai",
+      "family": "openai",
+      "model": "select-responses",
+      "endpoint": "https://api.openai.com/v1",
+      "priceId": "tariff-responses",
+      "window": 32768,
+      "output": 1024,
+      "rpm": 10,
+      "parallel": 1,
+      "features": [],
+      "keyEnv": "SHIFT_AI_KEY_RESPONSES"
+    },
+    {
+      "id": "messages",
+      "wire": "anthropic",
+      "family": "anthropic",
+      "model": "select-messages",
+      "endpoint": "https://api.anthropic.com/v1",
+      "priceId": "tariff-messages",
+      "window": 32768,
+      "output": 1024,
+      "rpm": 10,
+      "parallel": 1,
+      "features": [],
+      "keyEnv": "SHIFT_AI_KEY_MESSAGES"
+    },
+    {
+      "id": "compatible",
+      "wire": "compatible",
+      "family": "vendor",
+      "model": "select-compatible",
+      "endpoint": "https://example.invalid/v1",
+      "priceId": "tariff-compatible",
+      "window": 32768,
+      "output": 1024,
+      "rpm": 10,
+      "parallel": 1,
+      "features": [],
+      "keyEnv": "SHIFT_AI_KEY_COMPATIBLE"
+    }
+  ],
+  "pools": [
+    {
+      "family": "local",
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      }
+    },
+    {
+      "family": "openai",
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      }
+    },
+    {
+      "family": "anthropic",
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      }
+    },
+    {
+      "family": "vendor",
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "role": "knowledge-manager",
+      "instructions": "Extract reusable solutions from completed work. Preserve task IDs, version and evidence. Flag disputed or obsolete claims, find earlier fixes and repeated failures, and distinguish verified observations from hypotheses. Never change owner decisions.",
+      "artifact": "solution",
+      "sources": [
+        "task",
+        "knowledge",
+        "evidence",
+        "history"
+      ],
+      "tools": [
+        "lookup",
+        "remember"
+      ],
+      "trigger": [
+        "completed",
+        "repeated-error"
+      ],
+      "models": [
+        "workstation"
+      ],
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      },
+      "maxCost": 100000,
+      "context": 24000,
+      "seconds": 90,
+      "steps": 2,
+      "parallel": 1,
+      "retries": 0,
+      "external": false,
+      "enabled": false
+    },
+    {
+      "role": "researcher",
+      "instructions": "Find existing project experience first. Compare official documentation, examples, public issues and forum reports, compatibility, licenses and restrictions. Give the implementer a concise recommendation with only available sources. Report missing web access.",
+      "artifact": "report",
+      "sources": [
+        "task",
+        "knowledge",
+        "web"
+      ],
+      "tools": [
+        "lookup",
+        "publish",
+        "remember"
+      ],
+      "trigger": [
+        "blocked",
+        "question"
+      ],
+      "models": [
+        "workstation"
+      ],
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      },
+      "maxCost": 100000,
+      "context": 24000,
+      "seconds": 90,
+      "steps": 2,
+      "parallel": 1,
+      "retries": 0,
+      "external": false,
+      "enabled": false,
+      "whenMissing": true,
+      "query": "SQLite FTS5 official documentation and tokenizer examples"
+    },
+    {
+      "role": "efficiency-analyst",
+      "instructions": "Identify duplicate work, repeated investigations, idle periods with evidence, resource contention, avoidable approvals and opportunities for parallel work. Recommend simpler alternatives. A renewal does not prove progress. An active long job does not prove idleness. Do not manage assignments.",
+      "artifact": "report",
+      "sources": [
+        "task",
+        "history",
+        "activity"
+      ],
+      "tools": [
+        "publish",
+        "propose"
+      ],
+      "trigger": [
+        "repeated-error",
+        "released"
+      ],
+      "models": [
+        "workstation"
+      ],
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      },
+      "maxCost": 100000,
+      "context": 24000,
+      "seconds": 90,
+      "steps": 2,
+      "parallel": 1,
+      "retries": 0,
+      "external": false,
+      "enabled": false
+    },
+    {
+      "role": "independent-reviewer",
+      "instructions": "Check the requested outcome, acceptance criteria, baseline patch, code, tests, current decisions and screenshots. Identify specific regressions with references, affected lines, severity, confidence and a proposed fix. Mark missing context. This review is advisory.",
+      "artifact": "review",
+      "sources": [
+        "task",
+        "evidence",
+        "history",
+        "knowledge",
+        "sources",
+        "diff",
+        "tests",
+        "images"
+      ],
+      "tools": [
+        "read",
+        "propose",
+        "publish",
+        "create"
+      ],
+      "trigger": [
+        "review",
+        "recheck"
+      ],
+      "models": [
+        "workstation"
+      ],
+      "budget": {
+        "day": 500000,
+        "month": 2000000,
+        "resetHour": 0,
+        "resetDay": 1
+      },
+      "maxCost": 100000,
+      "context": 24000,
+      "seconds": 90,
+      "steps": 2,
+      "parallel": 1,
+      "retries": 0,
+      "external": false,
+      "enabled": false,
+      "fixRole": "developer",
+      "cross": false,
+      "files": []
+    }
+  ]
+}

@@ -15,7 +15,12 @@
     "test": "node test/support/run-test-suite.mjs",
     "test:measurement": "node --test --test-concurrency=1 test/support/measurement/*.test.mjs test/support/claude-client/test/*.test.mjs test/support/claude-observer/test/*.test.mjs",
     "test:mcp": "node --test test/mcp-readonly.test.mjs",
-    "test:usage": "node --test test/usage-*.test.mjs"
+    "test:usage": "node --test test/usage-*.test.mjs",
+    "build:workers": "tsc -p workers",
+    "check:workers": "tsc -p workers --noEmit && tsc -p test/workers --noEmit",
+    "demo:workers": "node --test test/workers-demo.test.mjs",
+    "test:workers": "node --test --test-concurrency=1 test/knowledge-workers.test.mjs test/ai-workers.test.mjs test/workers-demo.test.mjs",
+    "measure:workers": "node --test test/workers/benchmark.mts"
   },
   "files": [
     "bin",
@@ -63,19 +68,27 @@
     "docs/usage-integrations.md",
     "docs/usage-telemetry-spec.md",
     "docs/usage.md",
+    "docs/workers-design.md",
+    "docs/workers.md",
     "examples/configure.mjs",
+    "examples/workers/policy.json",
+    "examples/workers/profile.json",
     "test/fixtures/handoff/prepare-data.mjs",
     "test/fixtures/handoff/verify-result.mjs",
     "test/fixtures/handoff/workload.mjs"
   ],
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0"
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
   },
   "bundleDependencies": [
-    "@modelcontextprotocol/server"
+    "@modelcontextprotocol/server",
+    "zod"
   ],
   "author": "AntonVeynshter",
   "keywords": [

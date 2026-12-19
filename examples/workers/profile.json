@@ -1,0 +1,96 @@
+{
+  "knowledge": {
+    "enabled": true,
+    "autoIndex": true,
+    "briefTokens": 650,
+    "limit": 4,
+    "files": [],
+    "directories": [],
+    "decisions": []
+  },
+  "usage": {
+    "schemaVersion": 1,
+    "sources": [],
+    "allowedRoots": [],
+    "prices": [
+      {
+        "id": "tariff-workstation",
+        "provider": "local",
+        "model": "select-workstation",
+        "source": "Illustrative only. Replace with current verified rates before use.",
+        "effectiveFrom": "2025-01-01T00:00:00.000Z",
+        "currency": "USD",
+        "mode": "flat",
+        "cacheTreatment": "uniform-input-rate",
+        "perMillion": {
+          "inputTokens": "0",
+          "outputTokens": "0"
+        }
+      },
+      {
+        "id": "tariff-responses",
+        "provider": "openai",
+        "model": "select-responses",
+        "source": "Illustrative only. Replace with current verified rates before use.",
+        "effectiveFrom": "2025-01-01T00:00:00.000Z",
+        "currency": "USD",
+        "mode": "flat",
+        "cacheTreatment": "uniform-input-rate",
+        "perMillion": {
+          "inputTokens": "2",
+          "outputTokens": "8"
+        }
+      },
+      {
+        "id": "tariff-messages",
+        "provider": "anthropic",
+        "model": "select-messages",
+        "source": "Illustrative only. Replace with current verified rates before use.",
+        "effectiveFrom": "2025-01-01T00:00:00.000Z",
+        "currency": "USD",
+        "mode": "flat",
+        "cacheTreatment": "uniform-input-rate",
+        "perMillion": {
+          "inputTokens": "2",
+          "outputTokens": "8"
+        }
+      },
+      {
+        "id": "tariff-compatible",
+        "provider": "vendor",
+        "model": "select-compatible",
+        "source": "Illustrative only. Replace with current verified rates before use.",
+        "effectiveFrom": "2025-01-01T00:00:00.000Z",
+        "currency": "USD",
+        "mode": "flat",
+        "cacheTreatment": "uniform-input-rate",
+        "perMillion": {
+          "inputTokens": "2",
+          "outputTokens": "8"
+        }
+      }
+    ]
+  },
+  "roles": [
+    {
+      "id": "knowledge-manager",
+      "title": "Knowledge Manager",
+      "instructions": "Extract reusable solutions from completed work. Preserve task IDs, version and evidence. Flag disputed or obsolete claims, find earlier fixes and repeated failures, and distinguish verified observations from hypotheses. Never change owner decisions."
+    },
+    {
+      "id": "researcher",
+      "title": "Researcher",
+      "instructions": "Find existing project experience first. Compare official documentation, examples, public issues and forum reports, compatibility, licenses and restrictions. Give the implementer a concise recommendation with only available sources. Report missing web access."
+    },
+    {
+      "id": "efficiency-analyst",
+      "title": "Efficiency Analyst",
+      "instructions": "Identify duplicate work, repeated investigations, idle periods with evidence, resource contention, avoidable approvals and opportunities for parallel work. Recommend simpler alternatives. A renewal does not prove progress. An active long job does not prove idleness. Do not manage assignments."
+    },
+    {
+      "id": "independent-reviewer",
+      "title": "Independent Reviewer",
+      "instructions": "Check the requested outcome, acceptance criteria, baseline patch, code, tests, current decisions and screenshots. Identify specific regressions with references, affected lines, severity, confidence and a proposed fix. Mark missing context. This review is advisory."
+    }
+  ]
+}

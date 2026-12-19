@@ -294,3 +294,7 @@ These are median response sizes across 20 temporary projects, using the `o200k_b
 From a source checkout with dependencies installed and Git on your path, run `npm test`. Run `npm run test:measurement` separately for measurements. When reporting an issue, include the Git revision or archive digest alongside the version.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md) · [MIT license](LICENSE)
+
+## Knowledge and AI workers
+
+Start with [local knowledge and role bindings](docs/workers.md). Both extensions are optional. The [design and measurement notes](docs/workers-design.md) explain the tradeoffs and the offline demonstration.

@@ -1,0 +1,1 @@
+import './workers/knowledge.mts';

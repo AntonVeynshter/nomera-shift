@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -3178,9 +3179,11 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
   const gameAdapter = binding ? binding.gameAdapter : null;
   const deliveryObservations = caller && scope.kind !== 'source-only' ? new AsyncLocalStorage() : null;
   const deliveryAdapter = deliveryObservations ? callerDeliveryAdapter(caller, deliveryObservations, binding.actor) : null;
+  const extensionTools = binding && process.env.SHIFT_EXTENSIONS === '1'
+    ? createRequire(import.meta.url)('./workers/gateway.mjs').toolsForCaller() : [];
   const definitions = scope.kind === 'source-only'
     ? DEFINITIONS.filter(tool => SOURCE_ONLY_TOOLS.has(tool.name))
-    : [...DEFINITIONS, ...(binding ? [...callerToolDefinitions(), ...taskOperationDefinitions(), TASK_START_TOOL, TASK_VERIFICATION_TOOL, ...rolePolicyToolDefinitions()] : []),
+    : [...DEFINITIONS, ...(binding ? [...extensionTools, ...callerToolDefinitions(), ...taskOperationDefinitions(), TASK_START_TOOL, TASK_VERIFICATION_TOOL, ...rolePolicyToolDefinitions()] : []),
       ...(deliveryAdapter ? DELIVERY_MCP_DEFINITIONS : [])];
   const validators = new Map(definitions.map(tool => [tool.name, fromJsonSchema(tool.inputSchema)]));
   const server = new BoundedRequestServer(SERVER_INFO, { capabilities: { tools: {} } });
@@ -3219,6 +3222,15 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
         return textResult(rolePolicyFailure(error, { dispatched: false }, fits), true);
       }
       return safeToolError(error);
+    }
+    if (binding && extensionTools.some(t => t.name === request.params.name)) {
+      try {
+        const { invoke } = await import('./workers/gateway.mjs');
+        const profile = currentProfile(scope, false, 'task', 'task', operationContext, true);
+        const result = await invoke(profile, binding.actor, request.params.name.split('_').at(-1),
+          request.params.arguments, v => taskResultFits(textResult(v), context.mcpReq.id), true);
+        return textResult(result, result.ok === false);
+      } catch (error) { return safeToolError(error); }
     }
     if (binding && request.params.name === TASK_START_TOOL.name) {
       return boundTaskStart(scope, caller, binding.actor, request, context.mcpReq.id, operationContext);

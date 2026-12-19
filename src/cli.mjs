@@ -580,9 +580,9 @@ function help() {
       'nomera-shift task review ID --help',
       'nomera-shift task question-read ID QUESTION_ID | question-resolve ID QUESTION_ID --text TEXT',
       'nomera-shift request show --help', 'nomera-shift history [--task ID] [--after-seq N] [--limit N]', 'nomera-shift details show details:UUID [--offset N]',
-      'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] [--limit N] | show MESSAGE_ID [--offset N --snapshot H] [--sha256 H]',
+      'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] [--limit N] | show MESSAGE_ID',
       'nomera-shift deployment list | show ID | verify ID | compare ID',
-      'nomera-shift command check REF [--resource ID]', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift demo'],
+      'nomera-shift command check REF [--resource ID]', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift knowledge | ai --help', 'nomera-shift demo'],
     globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID',
   };
 }
@@ -894,6 +894,19 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
           (positional[2] === undefined || positional[2] === 'help'))));
     if (!helpOnly && flags.project !== undefined &&
         !(positional[0] === 'task' && TASK_AUTHOR_ACTIONS.has(positional[1]))) required(flags, 'project');
+    if (['ai', 'knowledge'].includes(positional[0])) {
+      const { invoke, help } = await import('./workers/gateway.mjs');
+      const [scope, action] = positional;
+      if (flags.help || !action || action === 'help') return finishOutput(help(scope));
+      requireValue(positional.length === 2 && Object.keys(flags).every(k =>
+        ['project','agent-id','agent','input','offset','snapshot'].includes(k)), 'ARGUMENT_INVALID', 'See command help.');
+      actor = identity(flags, env);
+      profile = discoverProject(cwd, flags.project, { purpose: 'task', capability: 'task' });
+      const value = await invoke(profile, actor, scope, { action, input: flags.input, snapshot: flags.snapshot,
+        offset: flags.offset === undefined ? 0 : integer(flags.offset, 'offset') },
+        item => Buffer.byteLength(JSON.stringify(item)) < MAX_OUTPUT_BYTES);
+      return { output: JSON.stringify(value) + '\n', exitCode: value.ok ? 0 : 1 };
+    }
     if (positional[0] === 'game') return runGameCLI({ flags, positional }, { cwd, env, operationContext });
     if (positional[0] === 'usage') return runUsageCLI({ flags, positional }, { cwd, env, operationContext });
     if (positional[0] === 'agents') return runAgentCensusCLI({ flags, positional }, { cwd, env, operationContext });

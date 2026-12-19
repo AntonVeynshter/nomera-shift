@@ -203,7 +203,7 @@ function requireCompatibleAdapter(source, stored) {
     'The saved source uses a different adapter version. Preserve this ledger and explicitly reimport authorized sources into a fresh owned project profile.');
 }
 
-function openLedger(config, { write = false, importSource = null, operationContext } = {}) {
+export function openLedger(config, { write = false, importSource = null, operationContext } = {}) {
   const read = invoke => usagePhase(operationContext, invoke);
   const exists = inspectStorage(config, { create: write, operationContext });
   if (!exists && !write) return null;
@@ -314,7 +314,7 @@ function sanitizeCheckpoint(value) {
   return clean;
 }
 
-function sanitizeEvent(input, config, source) {
+export function sanitizeEvent(input, config, source) {
   requireValue(input && typeof input === 'object' && input.schemaVersion === 1 && input.projectId === config.projectId,
     'USAGE_EVENT_INVALID', 'A usage event must match the selected project and schema.');
   const event = { schemaVersion: 1, id: safeId(input.id, { nullable: false }), projectId: config.projectId };

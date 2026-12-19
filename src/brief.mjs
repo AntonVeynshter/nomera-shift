@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { nextUpdate } from './next-update.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { assignmentLimitAdvice, pageTask, pending, runAdvice, runInfo, terminal, uuid } from './inspection.mjs';
@@ -486,6 +487,11 @@ export function readBrief(profile, input, actor, context, fits) {
     requireValue(view.byId.get(task.id)?.revision === task.revision &&
       view.byId.get(task.id)?.assignment?.renewalNumber === task.assignment?.renewalNumber, 'BRIEF_STALE', 'Refresh the task brief.');
     const facts = taskFacts(store, task, view, actor, context, profile);
-    return compactTask(facts, fits, detailWriter(profile, { operationContext: context }));
+    const result = compactTask(facts, fits, detailWriter(profile, { operationContext: context }));
+    if (profile.knowledge?.enabled === true) {
+      const { enrich } = createRequire(import.meta.url)('./workers/knowledge.mjs');
+      return enrich(profile, task, result, fits);
+    }
+    return result;
   } finally { store.close(); }
 }
