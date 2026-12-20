@@ -1,6 +1,6 @@
 # NOMERA Shift administrator guide
 
-[Overview](README.md) · [First project](USER_GUIDE.md#your-first-project) · [Roles](#configure-a-team) · [MCP](#connect-an-mcp-client) · [Updates](#update-or-roll-back-the-program) · [Recovery](#recover-a-project)
+[Overview](README.md) · [First project](USER_GUIDE.md#your-first-project) · [Roles](#configure-a-team) · [MCP](#connect-an-mcp-client) · [Updates](#update-or-roll-back-the-program) · [Memory](#optional-memory-indexes) · [Recovery](#recover-a-project)
 
 ## Choose the installation and project
 
@@ -185,4 +185,12 @@ Check every outstanding run against its real host and original instance. A snaps
 
 ## Optional memory indexes
 
-Follow [migration, grants and recovery](docs/hybrid.md) to inspect coverage, build the local graph and set separate worker spending limits. A local projection requires no API credentials. Review the data before granting any external processing.
+Start with [a disposable practice project](docs/hybrid.md#two-sessions-one-decision) or [back up the existing project](#back-up-project-data) before upgrading stored data. Use the existing task project and follow [local setup](docs/workers.md#local-setup). Keep the operator session separate from ordinary clients. Local indexing needs no provider account.
+
+1. Run `knowledge init` in the enabled project. Run `knowledge index` until `hasMore` is false. Inspect `failures` for rejected inputs.
+2. Run `knowledge coverage`. A `lag` of zero means the cursor reached the journal head at the time of the read. Compare `indexed` with `applicable`, the count of events attached to tasks. Check `sequenceHoles` and `gaps` separately. For more gaps, pass the returned `nextAfter` as `after` in the next coverage input.
+3. Inspect a gap with `knowledge diagnose`. After correcting the cause, use `knowledge retry --input '{"ref":"auto:event:42"}'` with the actual event reference. For a document, check its source grant and run the indexer again. Repeat the coverage check.
+4. Run `knowledge build` until `hasMore` is false. From a separate ordinary session, find a known decision and verify its source and one expected graph link. A second completed build with unchanged inputs should have no new fragments to write.
+5. Choose a foreground watcher, periodic indexing or worker ticks with `autoIndex`. Check the cursor again after new work arrives. The flag alone does not start a process.
+
+For MCP, check [the server environment and request format](docs/hybrid.md#commands-and-transport). Before any external processing, review the [source grants and cost estimates](docs/hybrid.md#optional-model-connections-and-cost). Preserve the journal and worker ledger during [index recovery](docs/hybrid.md#recovery-and-tradeoffs).

@@ -12,7 +12,7 @@ internals have already moved into Shift.
 
 ## Commands
 
-Select a project and use your own session UUID:
+Select a project and use your own session UUID. For permissions and missing providers, see [Diagnose game input](#diagnose-game-input).
 
 ```text
 nomera-shift game --help
@@ -246,6 +246,21 @@ separate. A configured or described command does not create missing support.
 Cross-agent live-session transfer, raw controller input and backend-specific
 start/stop support require their own implementation and ordinary acceptance.
 
+
+## Diagnose game input
+
+From the source root, use `node bin/nomera-shift.mjs game capabilities --operation input --project "PATH"`. The equivalent MCP call is `shift_game_capabilities` with `{"operation":"input"}`. Use a configured task project and its trusted provider. Discovery can load and query the provider, but never sends input to the game.
+
+| Result | What to check |
+| --- | --- |
+| `ok:true`, `operationAccess.allowed:true` | Policy permits the operation. Check the actual session, focus and provider prerequisites separately. |
+| `ok:true`, `operationAccess.allowed:false` | Discovery succeeded. Read `operationAccess.code` and `operationAccess.next`. Ask the owner to review the permitted operations. |
+| `GAME_PROJECT_MISSING` or `GAME_PROFILE_MISSING` | Verify the directory and its existing profile. Implicit discovery can return `PROJECT_NOT_FOUND`. |
+| `GAME_NOT_CONFIGURED` | The project has no configured game provider. |
+| `GAME_PROVIDER_MISSING` or `GAME_PROVIDER_CHANGED` | Have the owner verify the installed module and its pinned digest. |
+| `GAME_PROVIDER_FAILED` | Inspect the provider logs and its local dependencies. |
+
+For a refusal, follow `error.next` when present. A shortened response can still carry the permission decision. Read the referenced details if you need the full descriptor. A capability check gives no evidence that a previous game command ran.
 
 ## Explicit ordinary observer
 

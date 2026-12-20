@@ -44,9 +44,13 @@ To check the setup, ask the agent to record a task, its progress and the next st
 - Where are the latest build and its test results?
 - Which decisions are waiting for me?
 
+If [project memory](#hybrid-project-memory) is enabled, try asking your agent about a specific change.
+
+> Before we change the title file, find the decision about its format. Show me the original requirement, which tasks refer to it and whether a later decision superseded it. Use local reads only.
+
 ## Setup and reference for people and agents
 
-[Installation](#installation) · [Demo](#quick-start) · [First project](#connect-a-project) · [Roles](#team-roles) · [MCP](#connect-an-mcp-client) · [CLI](#daily-work) · [Measurements](#cli-response-size) · [Agent instructions](AGENTS.md) · [Administration](ADMIN_GUIDE.md)
+[Installation](#installation) · [Demo](#quick-start) · [First project](#connect-a-project) · [Roles](#team-roles) · [MCP](#connect-an-mcp-client) · [CLI](#daily-work) · [Memory](#hybrid-project-memory) · [Measurements](#cli-response-size) · [Agent instructions](AGENTS.md) · [Administration](ADMIN_GUIDE.md)
 
 ### Installation
 
@@ -248,6 +252,21 @@ For session-specific commands, supply your own `--agent-id UUID --agent NAME`. T
 
 Run `changes` once to get a starting `point`. Follow any returned pages before saving the next point. See [daily checks](USER_GUIDE.md#daily-checks) and [session recovery](USER_GUIDE.md#when-a-session-disappears).
 
+### Hybrid project memory
+
+A new reviewer needs to know why a title file must contain exactly five bytes. Search for the decision, open the original criterion and check which tasks depend on the file. The [two-session walkthrough](docs/hybrid.md#two-sessions-one-decision) takes you through all three steps in a disposable project.
+
+| Question | Where to start |
+| --- | --- |
+| Have we tried this before? | [Search previous attempts](USER_GUIDE.md#reusing-a-prior-result) by phrase and task. Follow the source before applying a fix. |
+| What could break if I change a file? | [Trace the graph](docs/hybrid.md#two-sessions-one-decision) from a filename to the tasks and decisions that mention it. |
+| Is the index up to date? | [Check coverage](ADMIN_GUIDE.md#optional-memory-indexes) against the task journal and inspect gaps. |
+| Will this call a model? | Local text search, recorded links and `knowledge hybrid` work offline. [Estimate usage](docs/hybrid.md#check-the-cost-before-dispatch) before requesting embeddings or model-generated links. |
+
+#### Knowledge and AI workers
+
+To enable memory, start with [local setup](docs/workers.md#local-setup). [AI workers](docs/workers.md#authorize-a-worker) are optional. See the [design notes](docs/workers-design.md) for measurements and tradeoffs.
+
 ### How a team uses Shift
 
 Suppose an artist prepares a title screen and a tester needs to review it in the game. The team records two tasks, `title` and `preview`, and makes `preview` depend on `title`. The artist starts a build and disconnects.
@@ -284,6 +303,8 @@ These are median response sizes across 20 temporary projects, using the `o200k_b
 
 ### Further reading
 
+- [Handoffs](docs/handoffs.md) send one result to several tasks. [Directives](docs/directives.md) apply instructions to a project, role or session.
+- [Game input diagnostics](docs/game-runtime.md#diagnose-game-input) explain why an operation may be unavailable.
 - [Agent guide](docs/agent-guide.md) covers assignments, transfers, evidence and independent review.
 - [Team configuration](ADMIN_GUIDE.md#configure-a-team) covers roles and permissions.
 - [Backup](ADMIN_GUIDE.md#back-up-project-data) and [recovery](ADMIN_GUIDE.md#recover-a-project) cover the project directory.
@@ -294,11 +315,3 @@ These are median response sizes across 20 temporary projects, using the `o200k_b
 From a source checkout with dependencies installed and Git on your path, run `npm test`. Run `npm run test:measurement` separately for measurements. When reporting an issue, include the Git revision or archive digest alongside the version.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md) · [MIT license](LICENSE)
-
-## Knowledge and AI workers
-
-Start with [local knowledge and role bindings](docs/workers.md). Both extensions are optional. The [design and measurement notes](docs/workers-design.md) explain the tradeoffs and the offline demonstration.
-
-## Hybrid project memory
-
-[Build a shared, searchable record](docs/hybrid.md) of decisions, previous attempts and evidence. Start locally with SQLite. Vectorization and model-assisted links are optional.

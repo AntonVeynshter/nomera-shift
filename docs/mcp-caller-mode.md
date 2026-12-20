@@ -58,7 +58,7 @@ Identity is attribution supplied by the admitted launcher, not operating-system 
 
 The RPC fixtures preserve legal 512-byte IDs and reject over-cap IDs. Command-check exercises real frame overflow on quote-capable filesystems. Windows rejects that filename. Its legal filename succeeds, and a separate controlled producer tests the dispatcher's refusal in both protocol modes. Native end-to-end overflow on Windows remains unverified.
 
-Use the connected server's complete `tools/list` response for live input schemas and annotations, following `nextCursor` until it is absent. A single page is not the complete catalogue.
+Use the connected server's complete `tools/list` response for live input schemas and annotations, following `nextCursor` until it is absent. For [hybrid memory](hybrid.md#commands-and-transport), launch an ordinary task profile with both actor flags and `SHIFT_EXTENSIONS=1`. Reconnect and look for `shift_knowledge`. The optional tools also include `shift_ai`, `shift_handoff` and `shift_directive`. Leave `SHIFT_WORKER_ADMIN` unset for ordinary sessions. The default read-only connection does not advertise these extensions.
 
 Use `--check` to test runtime imports. Verify the actual tool list in a connected client.
 

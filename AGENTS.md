@@ -55,4 +55,6 @@ Record the observed result, durable evidence, blocker, active operation and one 
 
 ## Project memory
 
-Start with the task brief. Follow knowledgeRef with knowledge hints for the task. Use [hybrid retrieval](docs/hybrid.md) for a related failure, current evidence or a dependency path. Check live directives and the exact source before acting. Model hypotheses and repeated failures are advisory.
+1. Read the current task, [directives](docs/directives.md) and [handoffs](docs/handoffs.md). Use `assignmentStatus.state` when a compact row omits `assignment`. Expiry leaves process activity unknown. Preserve the original run ID and inspect its outcome before a restart.
+2. If memory is enabled, inspect `knowledge` or follow `knowledgeRef` with `knowledge hints --input '{"task":"TASK_ID"}'`. Use your project and session arguments throughout. Search [local memory](docs/hybrid.md) with `knowledge hybrid` and the task as `context`.
+3. Check `knowledge show` and `knowledge sources` for the chosen ID before relying on a result. Verify the current version and evidence. A hint cannot authorize a task change, override a stop or establish acceptance.

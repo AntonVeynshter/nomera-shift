@@ -1,6 +1,6 @@
 # NOMERA Shift user guide
 
-[Overview](README.md) · [Daily checks](#daily-checks) · [Addressed handoffs](docs/handoffs.md) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
+[Overview](README.md) · [Daily checks](#daily-checks) · [Memory](#reusing-a-prior-result) · [Addressed handoffs](docs/handoffs.md) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
 
 ## Your first project
 
@@ -118,6 +118,19 @@ For an existing project, use the CLI and identity supplied by its administrator.
 | Which task had that run? | `task list --run-id RUN_ID` | Check whether the match is current or historical. `task list --literal TEXT` searches IDs and titles with case preserved. |
 | Which decisions need me? | `task list --state awaiting_author` | Inspect each criterion and evidence. Check questions on active tasks and the project's configured owner channel too. |
 
+### Is the assigned session still working?
+
+Read `brief --task ID` and look at `assignmentStatus`. In `task show ID` the same observations normally appear under `task.assignmentStatus`.
+
+| Field | What it tells you |
+| --- | --- |
+| `state` and `expiresAt` | Whether the assignment is live, expired, unassigned or unknown, and the recorded deadline when available. |
+| `lastConfirmationAt` | When this holder claimed or renewed the assignment. |
+| `lastWork` | The latest recorded action and time for this holder. A new holder can have no work recorded yet. |
+| `activity` | `unknown` means you still need to check the session or process separately. |
+
+For example, a build may still be running after the assignment expires. Preserve its run ID. A compact row can omit the separate `assignment` field or point to details. Read `assignmentStatus.state`, open the task and follow its detail reference as needed. [Check the original operation](#when-a-session-disappears) before considering another launch.
+
 ### Follow changes without losing a page
 
 1. Choose one scope. Use the whole project or one of `--task ID`, `--role ROLE` or `--me`. Start with `changes` and retain the final `point` with the project, caller and scope.
@@ -180,4 +193,15 @@ When the plan changes, record the new step with `task renew --next` along with p
 
 ## Reusing a prior result
 
-Use the [hybrid memory guide](docs/hybrid.md) to trace a file to affected tasks, compare a failed attempt with a newer version and read dated evidence. Prefer compact results when resuming work.
+Start with a [project that has Knowledge enabled](ADMIN_GUIDE.md#optional-memory-indexes) and a session identity. These reads use the tasks and record from the [two-session example](docs/hybrid.md#two-sessions-one-decision). Substitute your project path, session UUID, name, task ID and search phrase. The JSON quoting below is for Bash or Zsh.
+
+```sh
+node bin/nomera-shift.mjs knowledge hybrid --project "PATH" --agent-id UUID --agent NAME \
+  --input '{"q":"trailing newline","context":"title","compact":true,"limit":3}'
+```
+
+1. Check the returned IDs, summaries and `why` fields. `context` brings in related tasks. Use `task` to require an explicit link to one task.
+2. With the same project and session arguments, run `knowledge show --input '{"id":"title-format"}'` and `knowledge sources --input '{"id":"title-format"}'`. Replace the example ID with the result you chose. Check the current revision, confidence, conflicts and original evidence.
+3. Compare the record with the current task, [directives](docs/directives.md) and [handoffs](docs/handoffs.md). If a warning points to an earlier failure, check which version was affected and whether the proposed fix was verified.
+
+A missing hint can reflect the brief's size limit. Follow `knowledgeRef` with `knowledge hints --input '{"task":"title"}'` using the relevant task ID. If the result is still missing, see [troubleshooting](docs/hybrid.md#troubleshooting).
