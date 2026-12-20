@@ -32,7 +32,14 @@ const FIXED = {
   GAME_PROFILE_CHANGED: 'The project game policy changed during capability discovery.',
   GAME_PROVIDER_CHANGED: 'The configured game provider no longer matches its pinned entry.',
   GAME_PROVIDER_RESULT_INVALID: 'The configured game provider returned invalid capability metadata.',
-  GAME_CAPABILITIES_UNAVAILABLE: 'Game capability metadata could not be obtained.',
+  GAME_PROVIDER_FAILED: 'The game provider failed.',
+};
+const NEXT = {
+  GAME_NOT_CONFIGURED: 'Ask the project owner to configure a trusted game provider.',
+  GAME_PROFILE_CHANGED: 'Check the current project policy before another action.',
+  GAME_PROVIDER_CHANGED: 'Ask the owner to verify the installed package and its pin.',
+  GAME_PROVIDER_FAILED: 'Check the provider logs and its local dependencies before another action.',
+  GAME_PROVIDER_RESULT_INVALID: 'Check the provider logs and result format.',
 };
 const QUALIFICATION = 'Configured operations do not prove native readiness or platform support.';
 const bytes = value => Buffer.byteLength(JSON.stringify(value) + '\n', 'utf8');
@@ -421,7 +428,11 @@ async function connect(root, era) {
 
 function expectedValue(enabledOperations = ['status'], operation) {
   return { ok: true, kind: 'game-capabilities', projectId: PROJECT, provider: 'module',
-    enabledOperations, qualification: QUALIFICATION,
+    enabledOperations,
+    ...(operation !== undefined && { operationAccess: enabledOperations.includes(operation) ? { allowed: true } :
+      { allowed: false, code: 'GAME_OPERATION_NOT_ALLOWED', message: 'The project does not permit this operation.',
+        next: 'Check enabledOperations or ask the owner to review game.operations.' } }),
+    qualification: QUALIFICATION,
     definitions: definitions().filter(row => operation === undefined || row.operation === operation) };
 }
 function assertSuccess(observation, value) {
@@ -430,6 +441,7 @@ function assertSuccess(observation, value) {
 }
 function assertError(observation, code, game = false) {
   const error = { code, message: FIXED[code], ...(game ? {
+    next: NEXT[code],
     details: { operation: 'capabilities', providerCalled: false, retryOperation: false },
   } : {}) };
   assert.equal(typeof error.message, 'string');
@@ -570,7 +582,7 @@ for (const era of ['legacy', 'modern']) {
       throwing.game.configuration.mode = 'throw';
       await withProfile(f, throwing, async () => {
         // A provider's globally known code is not admitted to this route's finite map.
-        assertError(await query({}), 'GAME_CAPABILITIES_UNAVAILABLE', true);
+        assertError(await query({}), 'GAME_PROVIDER_FAILED', true);
       });
       const invalidResult = structuredClone(f.profile);
       invalidResult.game.configuration.mode = 'invalid';
@@ -697,7 +709,7 @@ function pageFixture(t) {
   return f;
 }
 function pageDocument(f, operation = null) {
-  const value = { ...expectedValue(), definitions: structuredClone(f.state.definitions) };
+  const value = { ...expectedValue(['status'], operation ?? undefined), definitions: structuredClone(f.state.definitions) };
   return Buffer.from(JSON.stringify({ projectId: PROJECT, operation, value }) + '\n');
 }
 function assertCapabilityPage(observation, document, offset, limitBytes) {
@@ -867,7 +879,13 @@ for (const era of ['legacy', 'modern']) {
       } finally { f.state.definitions = structuredClone(originalDefinitions); }
 
       const statusDocument = pageDocument(f, 'status'), startDocument = pageDocument(f, 'start');
-      assert.deepEqual(JSON.parse(statusDocument).value, JSON.parse(startDocument).value);
+      const inputDocument = pageDocument(f, 'input');
+      assert.deepEqual(JSON.parse(inputDocument).value, JSON.parse(startDocument).value);
+      const inputPage = await query({ view: 'page', operation: 'input' });
+      assertCapabilityPage(inputPage, inputDocument, 0, 900);
+      assertCapabilityPageError(await query({ view: 'page', operation: 'start',
+        offset: inputPage.payload.nextOffset, snapshot: inputPage.payload.snapshot }),
+      'GAME_CAPABILITIES_SNAPSHOT_MISMATCH');
       const statusPage = await query({ view: 'page', operation: 'status' });
       assertCapabilityPage(statusPage, statusDocument, 0, 900);
       const startPage = await query({ view: 'page', operation: 'start' });
@@ -895,7 +913,7 @@ for (const era of ['legacy', 'modern']) {
       const throwing = structuredClone(f.profile);
       throwing.game.configuration.mode = 'throw';
       await withProfile(f, throwing, async () => {
-        assertError(await query({ view: 'page' }), 'GAME_CAPABILITIES_UNAVAILABLE', true);
+        assertError(await query({ view: 'page' }), 'GAME_PROVIDER_FAILED', true);
       });
       const revoked = structuredClone(f.profile);
       revoked.game.operations = [];

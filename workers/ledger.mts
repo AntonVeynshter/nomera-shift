@@ -203,8 +203,71 @@ export function reserve(
   r: Run,
   kind: 'model' | 'search',
   hold: number,
+  memory?: { kind: 'embed' | 'extract'; keys: string[]; budget: Budget },
 ) {
   return atomic(db, () => {
+    if (memory) {
+      const instant = Date.now()
+      for (const monthly of [true, false]) {
+        const since = windowStart(instant, memory.budget, monthly)
+        const sum = row<{ n: number }>(
+          db,
+          `SELECT coalesce(sum(coalesce(a.spent,a.hold)),0) n FROM worker_attempts a
+          JOIN worker_runs r ON r.id=a.run WHERE r.trigger=? AND (a.at>=? OR a.spent IS NULL)`,
+          r.trigger,
+          since,
+        )!.n
+        check(sum + hold <= memory.budget[monthly ? 'month' : 'day'], 'MEMORY_BUDGET')
+      }
+      check(
+        row<{ n: number }>(
+          db,
+          "SELECT count(*) n FROM worker_runs WHERE state IN ('preparing','sent','applying')",
+        )!.n < c.parallel,
+        'PARALLEL_LIMIT',
+      )
+      check(
+        row<{ n: number }>(
+          db,
+          "SELECT count(*) n FROM worker_runs WHERE model=? AND state IN ('preparing','sent','applying')",
+          m.id,
+        )!.n < m.parallel,
+        'PARALLEL_LIMIT',
+      )
+      check(
+        row<{ n: number }>(
+          db,
+          "SELECT count(*) n FROM worker_runs WHERE role=? AND state IN ('preparing','sent','applying')",
+          b.role,
+        )!.n < b.parallel,
+        'PARALLEL_LIMIT',
+      )
+      for (const k of memory.keys) {
+        const prior = setting(db, k)
+        check(
+          !prior || !row(db, 'SELECT 1 FROM worker_attempts WHERE run=? AND spent IS NULL', prior),
+          'UNRESOLVED_CHARGES',
+        )
+        set(db, k, r.id)
+      }
+      execute(
+        db,
+        `INSERT INTO worker_runs(id,task,role,model,trigger,identity,policy,state,created,started,until,revision,writer)
+       VALUES(?,?,?,?,?,?,?,'preparing',?,?,?,?,?)`,
+        r.id,
+        r.task,
+        r.role,
+        m.id,
+        r.trigger,
+        r.id,
+        r.policy,
+        instant,
+        instant,
+        r.until,
+        1,
+        r.writer,
+      )
+    }
     const active = runById(db, r.id),
       at = Date.now()
     check(

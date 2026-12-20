@@ -107,6 +107,35 @@ const policySchema = z.strictObject({
     budget,
     parallel: integer(32, 1).default(2),
     mode: z.enum(['bonus-only', 'approved', 'local-only']).default('bonus-only'),
+    memory: z
+        .strictObject({
+        embed: z
+            .strictObject({
+            role: label,
+            model: id,
+            dimensions: integer(4096, 1),
+            version: id,
+            budget,
+            grant: z
+                .array(z.string().regex(/^[a-f0-9]{64}$/))
+                .max(2048)
+                .default([]),
+        })
+            .optional(),
+        extract: z
+            .strictObject({
+            role: label,
+            model: id,
+            version: id,
+            budget,
+            grant: z
+                .array(z.string().regex(/^[a-f0-9]{64}$/))
+                .max(2048)
+                .default([]),
+        })
+            .optional(),
+    })
+        .optional(),
     providers: z.array(provider).min(1).max(64),
     bindings: z.array(binding).min(1).max(128),
     pools: z

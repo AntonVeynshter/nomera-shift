@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
 import { addresses, notice } from './workers/addresses.mjs';
+import { recordHolderWork } from './workers/assignment-view.mjs';
 import { recordNextUpdate } from './next-update.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { createSqliteClient } from './sqlite-client.mjs';
@@ -1487,6 +1488,8 @@ function createStore(options = {}, snapshotOnly = false) {
         }
       }
       task.updatedAt = iso(t);
+      if (operation !== 'handoff' || changeInput.kind !== 'read')
+        recordHolderWork(task, before, ctx.actor, operation, task.updatedAt);
       recordNextUpdate(task, before, operation, changeInput, details, task.updatedAt);
       const eventSeq = renewing ? null : activeView.ledger.seq + 1;
       if (!renewing && !Number.isSafeInteger(eventSeq)) fail('EVENT_SEQUENCE_EXHAUSTED', 'The event sequence exceeded the safe range.');

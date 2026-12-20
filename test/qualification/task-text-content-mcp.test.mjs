@@ -772,7 +772,11 @@ for (const era of ['legacy', 'modern']) {
     // The old metadata view is still metadata-only, despite available content.
     const metadata = await query(session, { taskId: TASK_ID }, { tool: 'shift_tasks_show' });
     assert.deepEqual(metadata.payload, { ok: true, schema: 'shift.task-metadata.v1',
-      projectId: PROJECT, id: TASK_ID, revision: 7, state: 'open', assignment: null, assignmentGeneration: 0, run: null });
+      projectId: PROJECT, id: TASK_ID, revision: 7, state: 'open', assignment: null, assignmentGeneration: 0, run: null,
+      assignmentStatus: {
+        state: 'unassigned', expiresAt: null, lastConfirmationAt: null, lastWork: null, activity: 'unknown',
+      },
+    });
     assert.equal(Object.hasOwn(metadata.payload, 'acceptance'), false);
 
     const midScalar = raw.indexOf(Buffer.from('\u{1f9ea}')) + 1;

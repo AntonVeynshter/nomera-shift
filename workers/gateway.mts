@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { admin, bytes, check, digest, guard, integer, reason, type Actor, type Profile } from './core.mjs'
 import { knowledge } from './knowledge.mjs'
-import { index, watch, stop, diagnose } from './indexer.mjs'
+import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs'
 
 const actions = {
   directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show'],
@@ -11,6 +11,16 @@ const actions = {
     'index',
     'hints',
     'diagnose',
+    'coverage',
+    'retry',
+    'build',
+    'hybrid',
+    'graph',
+    'estimate',
+    'embed',
+    'encode',
+    'extract',
+    'recall',
     'watch',
     'stop',
     'put',
@@ -48,7 +58,7 @@ const input = z.strictObject({
   offset: integer(1e8).optional(),
   snapshot: z
     .string()
-    .regex(/^[a-f0-9]{64}$/)
+    .regex(/^[a-f0-9]{64}(?:\.[A-Z0-9_]{2,64})?$/)
     .optional(),
 })
 const readable = new Set([
@@ -60,16 +70,29 @@ const readable = new Set([
   'history',
   'sources',
   'search',
+  'coverage',
+  'hybrid',
+  'graph',
+  'estimate',
   'preview',
   'status',
   'results',
   'expenses',
   'diagnose',
 ])
-function bounded(result: object, fits: (v: object) => boolean, offset: number, snapshot?: string) {
+function bounded(
+  result: object,
+  fits: (v: object) => boolean,
+  offset: number,
+  snapshot?: string,
+  recall?: object,
+) {
   guard(result)
   if (!offset && fits(result)) return result
-  const hash = digest(result)
+  // A continuation can run in a different process. Carry only the original
+  // diagnostic and revalidate the entire live result, caller and query.
+  const fallback = recall && 'fallback' in result ? String(result.fallback) : ''
+  const hash = recall ? digest([recall, result]) + (fallback ? '.' + fallback : '') : digest(result)
   check(!offset || snapshot === hash, 'STALE_PAGE')
   const chars = Array.from(JSON.stringify(result))
   check(offset < chars.length, 'OFFSET_OUTSIDE_RESULT')
@@ -100,14 +123,28 @@ export async function invoke(
     const { action, input: encoded, offset = 0, snapshot } = input.parse(args)
     const key = group.parse(scope)
     check(actions[key].includes(action) && !(mcp && ['serve', 'watch'].includes(action)), 'UNKNOWN_ACTION')
-    check(readable.has(action) || (!offset && !snapshot), 'MUTATION_PAGE_REFUSED')
+    check(
+      readable.has(action) || (action === 'recall' && offset > 0) || (!offset && !snapshot),
+      'MUTATION_PAGE_REFUSED',
+    )
     const data: unknown = encoded ? JSON.parse(encoded) : {}
     guard({ actor, data })
     let result: object
     if (key === 'directive') result = (await import('./directives.mjs')).directive(p, actor, action, data)
     else if (key === 'handoff') result = (await import('./handoff.mjs')).handoff(p, actor, action, data)
     else if (key === 'knowledge') {
-      if (action === 'diagnose') {
+      if (action === 'recall' && offset > 0) {
+        admin(actor)
+        const fallback = snapshot?.split('.')[1]
+        const current = await (await import('./hybrid.mjs')).memory(p, actor, 'hybrid', data)
+        result = fallback ? { ...current, fallback } : current
+      } else if (action === 'coverage') result = coverage(p, actor, data)
+      else if (action === 'retry') result = retry(p, actor, data)
+      else if (
+        ['build', 'hybrid', 'graph', 'estimate', 'embed', 'encode', 'extract', 'recall'].includes(action)
+      )
+        result = await (await import('./hybrid.mjs')).memory(p, actor, action, data)
+      else if (action === 'diagnose') {
         admin(actor)
         result = diagnose(p, data)
       } else if (action === 'index') {
@@ -138,7 +175,8 @@ export async function invoke(
       check(fits(compact), 'RESULT_LIMIT')
       return compact
     }
-    return bounded({ ok: true, ...result }, fits, offset, snapshot)
+    const recall = action === 'recall' ? { project: p.projectId, caller: actor.sessionUuid, data } : undefined
+    return bounded({ ok: true, ...result }, fits, offset, snapshot, recall)
   } catch (e) {
     return { ok: false, error: { code: e instanceof SyntaxError ? 'INVALID_JSON' : reason(e) } }
   }
@@ -156,7 +194,7 @@ export const toolsForCaller = () =>
       readOnlyHint: false,
       destructiveHint: true,
       idempotentHint: false,
-      openWorldHint: name === 'ai',
+      openWorldHint: name === 'ai' || name === 'knowledge',
     },
     inputSchema: {
       type: 'object',
@@ -174,9 +212,12 @@ export const help = (scope: string) => ({
   ok: true,
   actions: actions[group.parse(scope)],
   ...(scope === 'directive' && {
-    publish: 'Use {id, request, scope, effect: stop or notice, text, expiresAt?}. Times use UTC with milliseconds.',
-    update: 'Replace with {id, request, previous, effect, text, expiresAt?}. Revoke with {id, request, previous, reason}. Previous is the current version.',
-    reads: 'List current heads or history with optional id, task, me, role, resource, after and limit. Show takes id. See docs/directives.md.',
+    publish:
+      'Use {id, request, scope, effect: stop or notice, text, expiresAt?}. Times use UTC with milliseconds.',
+    update:
+      'Replace with {id, request, previous, effect, text, expiresAt?}. Revoke with {id, request, previous, reason}. Previous is the current version.',
+    reads:
+      'List current heads or history with optional id, task, me, role, resource, after and limit. Show takes id. See docs/directives.md.',
   }),
   ...(scope === 'handoff' && {
     readViews: 'inbox or outbox {task, history?, after?, limit?}, show {seq}.',
@@ -190,6 +231,8 @@ export const help = (scope: string) => ({
       'Recipient task. Optional read uses previous. Link uses previous and proof, the native event sequence for observed work. See docs/handoffs.md.',
   }),
   ...(scope === 'knowledge' && {
+    memory:
+      'Build a local projection with build. Use hybrid {q,context?}, graph {from,to?} and coverage. See docs/hybrid.md.',
     hints:
       'Use {task} for brief suggestions. Operator diagnose accepts {task?, after?} and returns safe references and reason codes.',
   }),

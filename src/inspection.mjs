@@ -23,7 +23,7 @@ export const checkHistory = valid => requireValue(valid, 'CHANGES_HISTORY',
 // Keep holder identity, generation, claim time and all other task facts.
 export function pageTask(task) {
   if (!task?.assignment) return task;
-  const { assignment, updatedAt, nextAction, nextUpdate, ...stable } = task;
+  const { assignment, updatedAt, nextAction, nextUpdate, lastHolderWork, ...stable } = task;
   const { renewalNumber, renewedAt, expiresAt, progress, evidence, progressRef, ...claim } = assignment;
   return { ...stable, assignment: claim };
 }
@@ -62,7 +62,8 @@ function cursors(scope) {
   return { encode, decode };
 }
 
-export function inspect(kind, profile, input, actor, context, fits, project) {
+export { inspect } from './workers/memory-view.mjs';
+export function baseInspection(kind, profile, input, actor, context, fits, project) {
   validateSelection(input, actor);
   const registry = validateRoleRegistry(profile.roles ?? []);
   const options = taskStoreOptions(profile);

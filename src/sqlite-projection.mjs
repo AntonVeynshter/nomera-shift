@@ -1,3 +1,4 @@
+import { workMarker } from './workers/assignment-view.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { fail } from './errors.mjs';
 import { encodeSqlString, decodeSqlString } from './sqlite-utf8-strings.mjs';
@@ -116,6 +117,8 @@ function metadata(task) {
     'priority', 'createdAt', 'updatedAt', 'assignmentGeneration',
     'dependencies', 'blocker', 'nextAction',
   ]);
+  const lastWork = workMarker(task);
+  if (lastWork && task.assignment) value.lastHolderWork = lastWork;
   value.assignment = task.assignment == null ? task.assignment : {
     ...pick(task.assignment, ['id', 'generation', 'renewalNumber', 'claimedAt', 'renewedAt', 'expiresAt', 'preparation']),
     holder: task.assignment.holder == null ? task.assignment.holder

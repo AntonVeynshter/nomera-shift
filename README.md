@@ -298,3 +298,7 @@ From a source checkout with dependencies installed and Git on your path, run `np
 ## Knowledge and AI workers
 
 Start with [local knowledge and role bindings](docs/workers.md). Both extensions are optional. The [design and measurement notes](docs/workers-design.md) explain the tradeoffs and the offline demonstration.
+
+## Hybrid project memory
+
+[Build a shared, searchable record](docs/hybrid.md) of decisions, previous attempts and evidence. Start locally with SQLite. Vectorization and model-assisted links are optional.

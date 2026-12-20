@@ -1,3 +1,5 @@
+import './hybrid.mts'
+import './hybrid-fixes.mts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync, mkdirSync, unlinkSync } from 'node:fs'

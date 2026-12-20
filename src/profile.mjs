@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createPublicKey, randomUUID } from 'node:crypto';
+import { gameFile } from './workers/game-diagnostics.mjs';
 import { ShiftError, fail, requireValue } from './errors.mjs';
 import { checkPathIdentities, ensurePrivateDirectory, isWithin, noSymlinkPath, readJsonFile, readJsonSnapshot, writeJsonFile } from './paths.mjs';
 import { createExecutionContext, requireExecutionBudget } from './execution-context.mjs';
@@ -236,10 +237,12 @@ function loadSelectedProject(projectPath, options, explicitSelection, services, 
   requireValue(expectedKind === undefined || ['task', 'source-only'].includes(expectedKind),
     'PROFILE_KIND_INVALID', 'The expected profile kind is unsupported.');
   const resolveArtifactRoots = options.resolveArtifactRoots ?? (purpose === 'task');
-  const root = observe(context, () => fs.realpathSync.native(path.resolve(projectPath)));
+  const locate = () => observe(context, () => fs.realpathSync.native(path.resolve(projectPath)));
+  const root = capability === 'game' ? gameFile('GAME_PROJECT_MISSING', locate) : locate();
   const privateRoot = path.join(root, '.nomera-shift');
   const profileFile = path.join(privateRoot, 'profile.json');
-  const profile = readJsonFile(profileFile, { root, maxBytes: PROFILE_BYTES, operationContext: context });
+  const readProfile = () => readJsonFile(profileFile, { root, maxBytes: PROFILE_BYTES, operationContext: context });
+  const profile = capability === 'game' ? gameFile('GAME_PROFILE_MISSING', readProfile) : readProfile();
   requireValue(profile?.schemaVersion === 1, 'PROFILE_VERSION_UNSUPPORTED', 'The profile schemaVersion must be 1.');
   normalizedId(profile.projectId);
   const kind = profile.kind === undefined ? 'task' : profile.kind;

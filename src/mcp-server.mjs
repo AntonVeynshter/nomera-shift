@@ -1,3 +1,5 @@
+import { gameAdvice } from './workers/game-diagnostics.mjs';
+import { assignmentStatus, inlineAssignmentStatus } from './workers/assignment-view.mjs';
 import { compact as compactDirectives, withNotices } from './workers/directive-view.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -379,13 +381,16 @@ const OUTBOX_SHOW_MESSAGES = Object.freeze({
 });
 
 const GAME_CAPABILITY_MESSAGES = Object.freeze({
+  GAME_PROFILE_MISSING: gameAdvice('GAME_PROFILE_MISSING').message,
+  GAME_PROJECT_MISSING: gameAdvice('GAME_PROJECT_MISSING').message,
+  GAME_PROVIDER_MISSING: gameAdvice('GAME_PROVIDER_MISSING').message,
   GAME_NOT_CONFIGURED: 'Configure a trusted game provider for the selected project.',
   GAME_PROFILE_INVALID: 'The selected project game configuration is invalid.',
   GAME_PROFILE_CHANGED: 'The project game policy changed during capability discovery.',
   GAME_PROJECT_CHANGED: 'The selected project identity changed during capability discovery.',
   GAME_PROVIDER_INVALID: 'The configured game provider cannot supply capability metadata.',
   GAME_PROVIDER_CHANGED: 'The configured game provider no longer matches its pinned entry.',
-  GAME_PROVIDER_FAILED: 'The configured game provider could not supply capability metadata.',
+  GAME_PROVIDER_FAILED: gameAdvice('GAME_PROVIDER_FAILED').message,
   GAME_PROVIDER_RESULT_INVALID: 'The configured game provider returned invalid capability metadata.',
   GAME_ARGUMENTS_INVALID: 'The capability filter is invalid.',
   GAME_CAPABILITIES_UNAVAILABLE: 'Game capability metadata could not be obtained.',
@@ -772,6 +777,7 @@ function currentProfile(scope, diagnostic, purpose = 'source', capability = purp
     }, operationContext === undefined ? undefined : { operationContext });
   } catch (error) {
     if (operationContext !== undefined && isExecutionControlError(error)) throw error;
+    if (capability === 'game' && error instanceof ShiftError && error.code === 'GAME_PROFILE_MISSING') throw error;
     if (error instanceof ShiftError && error.code === 'PROFILE_KIND_CHANGED')
       fail('MCP_PROJECT_CHANGED', MESSAGES.MCP_PROJECT_CHANGED);
     if (error instanceof ShiftError &&
@@ -879,9 +885,17 @@ async function taskMetadataResult(profile, input, taskReader, requestId, operati
   let payload;
   try {
     payload = projectTaskMetadata(task, { projectId: profile.projectId, taskId: input.taskId });
-    if (taskReader === readTaskSnapshot)
-      payload = withNotices(payload, task.directives, task.addressed,
-        candidate => taskResultFits(textResult(candidate), requestId));
+    const status = assignmentStatus(task);
+    const fits = candidate => taskResultFits(textResult(candidate), requestId);
+    const decorate = value => taskReader === readTaskSnapshot
+      ? withNotices(value, task.directives, task.addressed, fits) : value;
+    let complete = decorate({ ...payload, assignmentStatus: status });
+    if (!fits(complete) && payload.assignment) {
+      complete = decorate({ ...payload, assignment: inlineAssignmentStatus(payload.assignment, status) });
+    }
+    // Preserve the original wire boundary and all mandatory notices even
+    // when the complete identifiers leave no room for extra observations.
+    payload = fits(complete) ? complete : decorate(payload);
   } catch {
     return taskMetadataError('TASK_METADATA_INVALID');
   }
@@ -1301,6 +1315,7 @@ function gameCapabilitiesError(error) {
   } catch { /* Faulting or foreign metadata selects the fixed capability fallback. */ }
   return requireBudget(textResult({ ok: false, error: {
     code, message: GAME_CAPABILITY_MESSAGES[code],
+    ...(gameAdvice(code) && { next: gameAdvice(code).next }),
     // This API flag refers to execute, not trusted import/factory/describe effects.
     details: { operation: 'capabilities', providerCalled: false, retryOperation: false },
   } }, true));
@@ -3658,6 +3673,8 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       else assertScope(scope, operationContext);
       return result;
     } catch (error) {
+      if (request.params.name === 'shift_game_capabilities' && error instanceof ShiftError &&
+        error.code === 'GAME_PROFILE_MISSING') return gameCapabilitiesError(error);
       return census ? censusToolError(error) : safeToolError(error);
     }
   });

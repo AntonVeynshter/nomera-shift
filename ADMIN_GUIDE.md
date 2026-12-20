@@ -182,3 +182,7 @@ Check every outstanding run against its real host and original instance. A snaps
 ## Further references
 
 [Source access](docs/source-read.md) · [Deployment inventory](docs/deployments.md) · [Game runtime](docs/game-runtime.md) · [Usage](docs/usage.md) · [Agent observations](docs/agent-observation.md) · [Task and evidence reference](docs/agent-guide.md)
+
+## Optional memory indexes
+
+Follow [migration, grants and recovery](docs/hybrid.md) to inspect coverage, build the local graph and set separate worker spending limits. A local projection requires no API credentials. Review the data before granting any external processing.

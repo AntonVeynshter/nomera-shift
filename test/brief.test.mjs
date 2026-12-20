@@ -339,6 +339,66 @@ test('UTF-8 and escaped text, multiple blockers, large dependency lists and maxi
   assert.equal((await f.cli(b, 'brief')).blocked, 6);
 });
 
+test('BB-04 CLI and both MCP protocols keep a pending identity and its holder status together', async t => {
+  const f = fixture(t), past = Date.now() - 3 * 3600_000;
+  const store = f.open({ now: () => past, verifyInspection: () => true });
+  const id = 'z' + 'ö'.repeat(199);
+  const run = { runId: 'Ｈ'.repeat(200), resourceId: 'station' };
+  store.claimTask(id, {}, fence(a, f.make(store, id, { resource: run.resourceId })));
+  store.waitTask(id, { run, nextAction: 'Inspect' }, fence(a, store.getTask(id)));
+  store.resumeTask(id, { inspection: { ...run, state: 'unknown' } }, fence(a, store.getTask(id)));
+  f.make(store, 'other');
+  const before = store.getTask(id);
+  const cli = await f.cli(a, 'brief');
+  assert.ok(Buffer.byteLength(JSON.stringify(cli) + '\n') <= 1792);
+  const check = page => {
+    assert.equal(page.shown, 1);
+    assert.equal(page.nextOffset, 1);
+    const [item] = page.items;
+    assert.equal(item.id, id);
+    assert.equal(item.run.pending, true);
+    assert.equal(item.run.state, 'unknown');
+    assert.match(item.run.action, /No restart/);
+    assert.equal(item.run.id, run.runId);
+    assert.equal(item.detail, undefined);
+    assert.deepEqual(item.assignmentStatus, {
+      state: 'expired', expiresAt: before.assignment.expiresAt, lastConfirmationAt: before.assignment.claimedAt,
+      lastWork: { action: 'resume', at: before.updatedAt }, activity: 'unknown',
+    });
+  };
+  check(cli);
+  for (const era of ['legacy', 'modern']) {
+    const call = await connect(t, f.root, a, undefined, era);
+    const page = await call('shift_brief', {});
+    check(page);
+    const last = await call('shift_brief', { offset: page.nextOffset, snapshot: page.snapshot });
+    assert.deepEqual(last.items.map(item => item.id), ['other']);
+    assert.equal(last.nextOffset, null);
+  }
+
+  // The same IDs exceed the frame budget with a maximum-length RPC ID.
+  const large = await connect(t, f.root, a, 'q'.repeat(510));
+  const [fallback] = (await large('shift_brief', {})).items;
+  assert.equal(fallback.id, id);
+  assert.equal(fallback.run.pending, true);
+  assert.match(fallback.run.action, /No restart/);
+  assert.ok(fallback.detail);
+  let body = '', offset = 0;
+  do {
+    const part = await large('shift_details_show', { detail: fallback.detail, offset });
+    assert.equal(part.ok, true);
+    assert.equal(part.offset, Buffer.byteLength(body));
+    body += part.chunk;
+    offset = part.nextOffset;
+    assert.ok(offset === null || offset > part.offset);
+  } while (offset !== null);
+  const full = JSON.parse(body);
+  assert.equal(full.id, id);
+  assert.deepEqual(full.run, cli.items[0].run);
+  assert.deepEqual(full.assignmentStatus, cli.items[0].assignmentStatus);
+  assert.deepEqual(store.getTask(id), before);
+});
+
 test('takeover pagination counts all eligible tasks once and rejects changed snapshots', async t => {
   const f = fixture(t);
   const store = f.open({ now: () => Date.now() - 7200000 });

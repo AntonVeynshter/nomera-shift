@@ -1,3 +1,5 @@
+import { currentProofs, evict, forget } from './projection.mjs';
+import { createRequire } from 'node:module';
 import { nominal } from './inflection.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -17,6 +19,13 @@ export const categories = [
 const refs = z.array(label).max(64).default([]);
 const settings = z.strictObject({
     enabled: z.literal(true),
+    adapters: z
+        .array(z.strictObject({
+        path: label,
+        kind: z.enum(['git', 'markdown', 'documentation', 'log', 'inbox', 'test', 'report', 'code', 'state']),
+    }))
+        .max(128)
+        .default([]),
     files: refs,
     directories: refs,
     decisions: refs,
@@ -42,6 +51,13 @@ export const entry = z.strictObject({
     evidence: refs,
     related: refs,
     contradicts: refs,
+    observedAt: z.iso.datetime().optional(),
+    agent: label.optional(),
+    role: label.optional(),
+    links: z
+        .array(z.strictObject({ from: label, relation: label, to: label }))
+        .max(128)
+        .optional(),
     version: label.optional(),
     commit: label.optional(),
     applies: label.optional(),
@@ -53,11 +69,13 @@ export const entry = z.strictObject({
     expires: z.iso.datetime().optional(),
 });
 const schema = `
+CREATE TABLE IF NOT EXISTS knowledge_gaps(ref TEXT PRIMARY KEY,code TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_versions(
  id TEXT NOT NULL,revision INTEGER NOT NULL,doc TEXT NOT NULL,hash TEXT NOT NULL,
  PRIMARY KEY(id,revision));
 CREATE TABLE IF NOT EXISTS knowledge_current(
  k INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,revision INTEGER NOT NULL,topic TEXT,origin TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS knowledge_origin ON knowledge_current(origin);
 CREATE INDEX IF NOT EXISTS knowledge_topic ON knowledge_current(topic);
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_search USING fts5(title,summary,body,refs,tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS knowledge_cursor(name TEXT PRIMARY KEY,seq INTEGER NOT NULL);
@@ -102,7 +120,7 @@ export function validFile(p, d) {
     const opt = options(p);
     if (d.confidence === 'owner' && !opt.decisions.includes(d.source))
         return false;
-    if (![...opt.files, ...opt.decisions].includes(d.source) &&
+    if (![...opt.files, ...opt.decisions, ...opt.adapters.map((x) => x.path)].includes(d.source) &&
         !opt.directories.some((dir) => d.source.startsWith(dir + '/') && !d.source.slice(dir.length + 1).includes('/')))
         return false;
     try {
@@ -112,7 +130,7 @@ export function validFile(p, d) {
         return false;
     }
 }
-function terms(content) {
+export function terms(content) {
     return [
         ...new Set(content
             .normalize('NFKC')
@@ -121,26 +139,32 @@ function terms(content) {
     ].filter((x) => x.length <= 96);
 }
 // The current row and its FTS projection always change in the same transaction.
-export function save(db, p, input, author, origin, checksum) {
+export function save(db, p, input, author, origin, checksum, { taskFacts, changedAt = now() } = {}) {
     const clean = entry.parse(input);
-    safe(p, { clean, author });
-    const hash = digest([clean, origin, checksum]);
+    safe(p, { clean, author, taskFacts });
+    const hash = digest(taskFacts ? [clean, origin, checksum, taskFacts] : [clean, origin, checksum]);
     const prior = row(db, 'SELECT v.doc,v.hash' + current + 'WHERE c.id=?', clean.id);
     const old = prior && JSON.parse(prior.doc);
-    if (prior?.hash === hash)
+    if (prior?.hash === hash && (!taskFacts || old?.taskFacts))
         return { id: clean.id, revision: old.revision, changed: false };
     check(!old || old.origin === origin, 'RESERVED_ENTRY');
     const doc = {
         ...clean,
+        taskFacts,
         revision: (old?.revision ?? 0) + 1,
         author,
         origin,
-        at: now(),
+        at: changedAt,
         checksum,
     };
     execute(db, 'INSERT INTO knowledge_versions VALUES(?,?,?,?)', doc.id, doc.revision, JSON.stringify(doc), hash);
     const k = row(db, `INSERT INTO knowledge_current(id,revision,topic,origin) VALUES(?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,topic=excluded.topic RETURNING k`, doc.id, doc.revision, doc.topic ?? null, origin).k;
+    if (old && row(db, "SELECT 1 FROM sqlite_schema WHERE name='memory_docs'")) {
+        forget(db, old.id);
+        if (old.state === 'current' && doc.state !== 'current')
+            evict(db, p, old);
+    }
     execute(db, 'DELETE FROM knowledge_search WHERE rowid=?', k);
     if (doc.state === 'current') {
         projectSearch(db, k, doc);
@@ -185,7 +209,7 @@ export function repairSearch(db) {
         rebuildSearch(db);
 }
 export function content(d, patch) {
-    const { revision, author, at, origin, checksum, ...rest } = d;
+    const { revision, author, at, origin, checksum, taskFacts, ...rest } = d;
     return entry.parse({ ...rest, ...patch });
 }
 const query = z.strictObject({
@@ -194,10 +218,13 @@ const query = z.strictObject({
     version: label.optional(),
     category: label.optional(),
     related: label.optional(),
+    status: z.literal('conflict').optional(),
     applies: label.optional(),
     limit: integer(50, 1).default(5),
 });
-const live = (d) => d.state === 'current' && (!d.expires || Date.parse(d.expires) > Date.now());
+const live = (d, at = Date.now()) => d.state === 'current' &&
+    Date.parse(d.observedAt ?? d.at) <= at &&
+    (!d.expires || Date.parse(d.expires) > at);
 // The task store is authoritative even in the gap between creating a native
 // correction and storing the worker receipt. Read the original and its fixes
 // from one SQLite snapshot, without depending on an enabled AI service.
@@ -286,8 +313,8 @@ export function refreshSolutions(db, p, changed) {
     }
     return count;
 }
-export function usable(db, p, d, allowFiles = true, currentDeliveries) {
-    if (!live(d) ||
+export function usable(db, p, d, allowFiles = true, currentDeliveries, at) {
+    if (!live(d, at) ||
         (d.origin === 'file' && allowFiles !== true && (!allowFiles || !allowFiles.includes(d.source))) ||
         !validFile(p, d) ||
         !proofMatches(db, p, d, currentDeliveries))
@@ -300,50 +327,140 @@ export function usable(db, p, d, allowFiles = true, currentDeliveries) {
         return false;
     }
 }
-function conflicts(db, p, d, allowFiles = true) {
-    const candidates = rows(db, 'SELECT v.doc' +
-        current +
-        `WHERE c.id<>? AND (c.topic=? OR (c.origin='manual' AND EXISTS (SELECT 1 FROM json_each(v.doc,'$.contradicts') WHERE value=?)))`, d.id, d.topic ?? null, d.id);
-    const linked = d.contradicts.flatMap((id) => {
-        const other = get(db, id);
-        return other && other.id !== d.id ? [other] : [];
-    });
-    const found = candidates
-        .map((r) => JSON.parse(r.doc))
-        .concat(linked)
-        .filter((o) => usable(db, p, o, allowFiles) &&
-        (o.contradicts.includes(d.id) ||
-            d.contradicts.includes(o.id) ||
-            (o.claim && d.claim && o.claim !== d.claim)) &&
-        (!o.applies || !d.applies || o.applies === d.applies));
-    return [...new Set(found.map((o) => o.id))];
+export function snapshot(db, p, asOf, allowFiles = true) {
+    const point = asOf ? Date.parse(asOf) : Date.now();
+    const proof = currentProofs(db, p, allowFiles, point);
+    const docs = new Map();
+    function read(id) {
+        if (!docs.has(id)) {
+            // Keep shortlists hot without retaining a full corpus of rejected documents.
+            if (docs.size >= 128)
+                docs.delete(docs.keys().next().value);
+            const latest = get(db, id);
+            let d = latest;
+            if (asOf &&
+                latest &&
+                ['manual', 'task', 'history'].includes(latest.origin) &&
+                !['withdrawn', 'missing'].includes(latest.state)) {
+                // An initial observation can predate indexing. Later manual editions
+                // and state changes take effect when committed, even on legacy rows
+                // that copied observedAt unchanged from the retired revision.
+                const old = row(db, `SELECT doc FROM knowledge_versions WHERE id=?
+     AND julianday(CASE
+       WHEN json_extract(doc,'$.state')<>'current' OR
+         (json_extract(doc,'$.origin')='manual' AND (revision>1 OR json_extract(doc,'$.replaces') IS NOT NULL))
+       THEN json_extract(doc,'$.at')
+       ELSE coalesce(json_extract(doc,'$.observedAt'),json_extract(doc,'$.at')) END)<=julianday(?)
+     ORDER BY revision DESC LIMIT 1`, id, asOf);
+                d = old ? JSON.parse(old.doc) : undefined;
+            }
+            docs.set(id, d && proof(d) ? d : null);
+        }
+        return docs.get(id);
+    }
+    return read;
 }
-export function search(db, p, request, excludeTask, allowFiles = true) {
+// Manual records can declare explicit contradictions in either direction.
+// Candidate links are hints only. Resolve both sides through the same snapshot,
+// including withdrawals, live file grants, proof checks and historical editions.
+export function conflictLookup(db, read, asOf, applies) {
+    let reverse;
+    function incoming() {
+        if (reverse)
+            return reverse;
+        reverse = new Map();
+        const source = asOf ? ' FROM knowledge_current c JOIN knowledge_versions v ON v.id=c.id ' : current;
+        for (const r of db
+            .prepare('SELECT c.id,j.value target' +
+            source +
+            "JOIN json_each(v.doc,'$.contradicts') j WHERE c.origin='manual'")
+            .iterate()) {
+            const key = String(r.target);
+            if (!reverse.has(key))
+                reverse.set(key, new Set());
+            reverse.get(key).add(String(r.id));
+        }
+        return reverse;
+    }
+    function* candidates(d) {
+        yield* d.contradicts;
+        yield* incoming().get(d.id) ?? [];
+        if (!d.topic || !d.claim)
+            return;
+        const sql = asOf
+            ? "SELECT DISTINCT c.id FROM knowledge_current c JOIN knowledge_versions v ON c.id=v.id WHERE c.origin='manual' AND json_extract(v.doc,'$.topic')=?"
+            : 'SELECT id FROM knowledge_current WHERE topic=?';
+        for (const hit of db.prepare(sql).iterate(d.topic))
+            yield String(hit.id);
+    }
+    return (d, firstOnly = false) => {
+        const found = new Set();
+        if (d.state !== 'current' || (applies && d.applies && d.applies !== applies))
+            return [];
+        for (const id of candidates(d)) {
+            if (id === d.id || found.has(id))
+                continue;
+            const other = read(id);
+            if (!other || (other.applies && (applies || d.applies) && other.applies !== (applies || d.applies)))
+                continue;
+            if (d.contradicts.includes(id) ||
+                other.contradicts.includes(d.id) ||
+                (d.topic && other.topic === d.topic && d.claim && other.claim && d.claim !== other.claim)) {
+                found.add(id);
+                if (firstOnly)
+                    break;
+            }
+        }
+        return [...found].sort();
+    };
+}
+// Push unambiguous metadata restrictions into SQLite before decoding, validating
+// or scoring large payloads. These predicates never replace source authorization.
+export function searchScope(f) {
+    const args = [], clauses = [];
+    for (const key of ['version', 'category', 'role', 'source']) {
+        if (!f[key])
+            continue;
+        clauses.push("json_extract(v.doc,'$." + key + "')=?");
+        args.push(f[key]);
+    }
+    for (const [field, value] of [
+        ['tasks', f.task],
+        ['related', f.related],
+    ]) {
+        if (!value)
+            continue;
+        clauses.push("EXISTS(SELECT 1 FROM json_each(v.doc,'$." + field + "') WHERE value=?)");
+        args.push(value);
+    }
+    if (f.agent) {
+        clauses.push("(json_extract(v.doc,'$.agent')=? OR json_extract(v.doc,'$.author')=?)");
+        args.push(f.agent, f.agent);
+    }
+    if (f.applies) {
+        clauses.push("coalesce(json_extract(v.doc,'$.applies'),?)=?");
+        args.push(f.applies, f.applies);
+    }
+    if (f.status === 'failure')
+        clauses.push("json_extract(v.doc,'$.category')='failure'");
+    else if (f.status && !['current', 'conflict'].includes(f.status)) {
+        clauses.push("json_extract(v.doc,'$.confidence')=?");
+        args.push(f.status);
+    }
+    const sql = clauses.join(' AND ');
+    const exists = (column) => sql ? 'EXISTS(SELECT 1' + current + 'WHERE c.id=' + column + ' AND ' + sql + ')' : '';
+    return { sql, args, exists };
+}
+export function search(db, p, request, excludeTask, allowFiles = true, candidatesOnly = false, refinement) {
     const f = query.parse(request), words = terms(f.q).slice(0, 32);
     const stems = [...new Set(words.map(nominal).filter((s) => !!s))];
     if (!words.length && f.q.trim())
         return [];
-    const args = [], clauses = [];
+    const scope = refinement?.scope ?? searchScope(f);
+    const args = [...scope.args], clauses = scope.sql ? [scope.sql] : [];
     if (words.length) {
-        clauses.push('knowledge_search MATCH ?');
-        args.push(words.map((w) => '"' + w + '"').join(' OR '));
-    }
-    for (const key of ['version', 'category'])
-        if (f[key]) {
-            clauses.push("json_extract(v.doc,'$." + key + "')=?");
-            args.push(f[key]);
-        }
-    for (const [field, value] of [
-        ['tasks', f.task],
-        ['related', f.related],
-    ])
-        if (value) {
-            clauses.push("EXISTS(SELECT 1 FROM json_each(v.doc,'$." + field + "') WHERE value=?)");
-            args.push(value);
-        }
-    if (f.applies) {
-        clauses.push("coalesce(json_extract(v.doc,'$.applies'),?)=?");
-        args.push(f.applies, f.applies);
+        clauses.unshift('knowledge_search MATCH ?');
+        args.unshift(words.map((w) => '"' + w + '"' + (/^[a-f0-9]{7,39}$/.test(w) ? '*' : '')).join(' OR '));
     }
     const sql = 'SELECT v.doc' +
         current +
@@ -359,6 +476,7 @@ export function search(db, p, request, excludeTask, allowFiles = true) {
         .handoffs()
         .filter((d) => d.state === 'current')
         .map((d) => 'event:' + d.seq))));
+    const conflicts = conflictLookup(db, snapshot(db, p, undefined, allowFiles), undefined, f.applies);
     const ranked = [];
     // A separate fallback protects exact hits from being displaced by a large prefix set.
     for (const expand of stems.length ? [false, true] : [false]) {
@@ -372,6 +490,8 @@ export function search(db, p, request, excludeTask, allowFiles = true) {
             ranked.push(...hits.flatMap((r, i) => {
                 const d = JSON.parse(r.doc);
                 if (!usable(db, p, d, allowFiles, currentDeliveries) ||
+                    (refinement && !refinement.eligible(d)) ||
+                    (f.status === 'conflict' && !conflicts(d, true).length) ||
                     (excludeTask && ['history', 'task'].includes(d.origin) && d.tasks.includes(excludeTask)))
                     return [];
                 const hay = [
@@ -419,9 +539,19 @@ export function search(db, p, request, excludeTask, allowFiles = true) {
                     (d.category === 'solution' ? 2 : 0) +
                     1 / (1 + Math.max(0, Date.now() - Date.parse(d.at)) / 86400000) -
                     Math.min(i + offset, 128) / 64;
-                return [{ d, score, exact: Number(!expand) }];
+                const hash = words.length === 1 && /^[a-f0-9]{7,39}$/.test(words[0]);
+                const full = hash && terms(hay).includes(words[0]);
+                if (hash &&
+                    !full &&
+                    !terms(hay).some((s) => s.startsWith(words[0]) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s)))
+                    return [];
+                return [{ d, score, exact: full ? 2 : Number(!expand) }];
             }));
-            if (hits.length < 128 || ranked.length >= f.limit)
+            // Prefix searches can span many pages. Keep only the best eligible page.
+            ranked.sort((a, b) => b.exact - a.exact || b.score - a.score);
+            if (ranked.length > f.limit)
+                ranked.length = f.limit;
+            if (hits.length < 128 || (ranked.length >= f.limit && !/^[a-f0-9]{7,39}$/i.test(f.q)))
                 break;
         }
     }
@@ -438,7 +568,7 @@ export function search(db, p, request, excludeTask, allowFiles = true) {
         confidence: d.confidence,
         applies: d.applies,
         version: d.version,
-        conflicts: conflicts(db, p, d, allowFiles),
+        conflicts: candidatesOnly ? [] : conflicts(d),
         related: d.related,
     }));
 }
@@ -449,6 +579,7 @@ export function suggestions(p, t) {
         if (!opt.briefTokens)
             return [];
         db = database(p);
+        db.exec('BEGIN');
         const stop = new Set('with that this from into when then only check task project using should have after before test tests the for and are was will this error issue failed check file fix work update'.split(' '));
         // Keep title terms first, within the same limits as an explicit search.
         // A long plan must not turn a valid title hit into a swallowed parse error.
@@ -467,7 +598,8 @@ export function suggestions(p, t) {
         }
         if (!q)
             return [];
-        const list = search(db, p, { q, limit: opt.limit }, t.id);
+        const { memoryHints } = createRequire(import.meta.url)('./hybrid.mjs');
+        const list = memoryHints(db, p, t, q, opt.limit) ?? search(db, p, { q, limit: opt.limit }, t.id);
         const max = Math.min(8192, opt.briefTokens * 3);
         const output = [];
         for (const hit of list) {
@@ -475,6 +607,7 @@ export function suggestions(p, t) {
                 id: hit.id,
                 summary: '',
                 confidence: hit.confidence,
+                ...('warning' in hit && hit.warning ? { warning: true } : {}),
                 ...(hit.conflicts.length ? { conflict: true } : {}),
             };
             if (bytes([...output, item]) > max)
@@ -510,6 +643,8 @@ export function knowledge(p, actor, action, input) {
     native(p, (s) => s.events({ limit: 1 }));
     const db = database(p, write);
     try {
+        if (!write)
+            db.exec('BEGIN');
         if (!write && !row(db, "SELECT 1 FROM sqlite_schema WHERE name='knowledge_current'")) {
             if (action === 'search')
                 return { items: [] };
@@ -546,32 +681,51 @@ export function knowledge(p, actor, action, input) {
                 const item = arg.item;
                 check(item.state === 'current' &&
                     (!['owner', 'confirmed'].includes(item.confidence) || item.evidence.length), 'EVIDENCE_REQUIRED');
+                // The retiring and incoming revisions share one effective boundary.
+                const changedAt = now();
+                const old = item.replaces && get(db, item.replaces);
                 if (item.replaces) {
-                    const old = get(db, item.replaces);
                     check(old &&
                         old.id !== key &&
                         (old.origin === 'manual' || old.origin === 'worker') &&
                         live(old) &&
                         (old.confidence !== 'owner' || item.confidence === 'owner'), 'REPLACEMENT_REFUSED');
-                    save(db, p, content(old, { state: 'superseded', related: [...old.related, key] }), actor.name, old.origin);
                 }
-                return save(db, p, item, actor.name, 'manual');
+                // Publish the new owner inside this transaction before collecting the old one's fragments.
+                const saved = save(db, p, item, actor.name, 'manual', undefined, { changedAt });
+                if (old) {
+                    save(db, p, content(old, { state: 'superseded', related: [...old.related, key] }), actor.name, old.origin, undefined, { changedAt });
+                }
+                return saved;
             });
         }
         const a = z.strictObject({ id: label, revision: integer(1e9, 1).optional() }).parse(input);
         const latest = get(db, a.id);
         check(latest, 'ENTRY_NOT_FOUND');
+        const revisionConflicts = (item, asOf) => {
+            if (item.state !== 'current' || latest.state === 'withdrawn')
+                return [];
+            const read = snapshot(db, p, asOf);
+            const visible = read(item.id);
+            return visible?.revision === item.revision ? conflictLookup(db, read, asOf)(visible) : [];
+        };
         if (action === 'history')
             return {
                 items: rows(db, 'SELECT doc FROM knowledge_versions WHERE id=? ORDER BY revision DESC LIMIT 100', a.id).map((r) => {
-                    const { revision, at, author, state } = JSON.parse(r.doc);
-                    return { revision, at, author, state };
+                    const item = JSON.parse(r.doc);
+                    const { revision, at, author, state } = item;
+                    const conflicts = revisionConflicts(item, at);
+                    return { revision, at, author, state, ...(conflicts.length && { conflicts }) };
                 }),
             };
         check(action === 'show' || action === 'sources', 'UNKNOWN_ACTION');
         const r = row(db, 'SELECT doc FROM knowledge_versions WHERE id=? AND revision=?', a.id, a.revision ?? latest.revision);
         check(r, 'ENTRY_NOT_FOUND');
         const item = JSON.parse(r.doc);
+        if (item.state === 'withdrawn' ||
+            latest.state === 'withdrawn' ||
+            (item.category === 'handoff' && !proofMatches(db, p, item)))
+            return { id: item.id, state: 'withdrawn', revision: item.revision, current: false };
         if (!validFile(p, item))
             return { id: item.id, state: 'missing-or-changed', revision: item.revision };
         safe(p, item);
@@ -583,9 +737,10 @@ export function knowledge(p, actor, action, input) {
                 evidence: item.evidence,
                 checksum: item.checksum,
             };
+        const asOf = item.revision === latest.revision ? undefined : item.at;
         return {
             item,
-            conflicts: conflicts(db, p, item),
+            conflicts: revisionConflicts(item, asOf),
             current: usable(db, p, item) && item.revision === latest.revision,
         };
     }

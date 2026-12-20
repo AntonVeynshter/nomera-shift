@@ -200,8 +200,11 @@ for (const era of ['legacy', 'modern']) {
       assert.notEqual(current.assignment.id, task.assignment.id);
       assert.equal(current.assignmentGeneration, task.assignmentGeneration + 1);
       assert.deepEqual(current.assignment.holder, { ...to, sessionUuid: RECIPIENT.sessionUuid, role: null });
+      assert.deepEqual(task.lastHolderWork, { action: 'wait', at: task.updatedAt });
+      assert.equal(Object.hasOwn(current, 'lastHolderWork'), false);
+      assert.deepEqual(current.run, task.run);
       for (const key of Object.keys(task).filter(key =>
-        !['assignment', 'assignmentGeneration', 'revision', 'updatedAt'].includes(key))) {
+        !['assignment', 'assignmentGeneration', 'revision', 'updatedAt', 'lastHolderWork'].includes(key))) {
         assert.deepEqual(current[key], task[key], 'Reassign must retain ' + key);
       }
       const receipt = f.store.getRequest(input.requestId);

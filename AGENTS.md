@@ -52,3 +52,7 @@ Only the current holder of a live assignment can finish. If your assignment expi
 Verify the agreed artifact or deployment, or obtain the required manual review. Use `task finish ID --evidence REF` with the current verification or accepted review reference. Material changes can require a new check. Inspect the resulting state, including `awaiting_author`. [Verification rules](docs/agent-guide.md#4-verify-and-finish) distinguish technical acceptance from the author's decision.
 
 Record the observed result, durable evidence, blocker, active operation and one next step on the original task. Preserve IDs and factual, observed and recorded times. Use the owner's language. Keep private data and credentials out of public reports.
+
+## Project memory
+
+Start with the task brief. Follow knowledgeRef with knowledge hints for the task. Use [hybrid retrieval](docs/hybrid.md) for a related failure, current evidence or a dependency path. Check live directives and the exact source before acting. Model hypotheses and repeated failures are advisory.

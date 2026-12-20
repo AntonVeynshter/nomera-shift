@@ -177,3 +177,7 @@ When the plan changes, record the new step with `task renew --next` along with p
 | A response looks incomplete | Follow the [continuation rules](AGENTS.md#read-the-rest) before concluding that data is absent. |
 
 [Agent instructions](AGENTS.md) · [Administrator guide](ADMIN_GUIDE.md) · [Detailed command examples](docs/agent-guide.md)
+
+## Reusing a prior result
+
+Use the [hybrid memory guide](docs/hybrid.md) to trace a file to affected tasks, compare a failed attempt with a newer version and read dated evidence. Prefer compact results when resuming work.

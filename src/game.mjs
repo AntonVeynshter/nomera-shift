@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { fail, requireValue, ShiftError } from './errors.mjs';
 import { loadProject } from './profile-composition.mjs';
 import { noSymlinkPath, checkPathIdentities } from './paths.mjs';
+import { gameFile, operationAccess, providerMetadata } from './workers/game-diagnostics.mjs';
 import { createToolboxGameProvider } from './game-toolbox.mjs';
 import { createExecutionContext, requireExecutionBudget } from './execution-context.mjs';
 
@@ -142,21 +143,22 @@ function checkOperationContext(context) {
     'GAME_OPERATION_CONTEXT_INVALID', 'The internal active-operation check must be synchronous.');
 }
 
-async function moduleProvider(profile, operationContext, executionContext) {
-  const pin = modulePin(profile, executionContext);
+async function moduleProvider(profile, operationContext, executionContext, discovery) {
+  const pin = gameFile('GAME_PROVIDER_MISSING', () => modulePin(profile, executionContext));
   const url = pathToFileURL(pin.file);
   url.searchParams.set('shiftSha256', pin.sha256);
   requireExecutionBudget(executionContext);
-  const loaded = await import(url.href);
+  const loaded = await (discovery ? providerMetadata(() => import(url.href)) : import(url.href));
   checkOperationContext(operationContext);
   requireExecutionBudget(executionContext);
   checkModule(pin, executionContext);
   requireValue(loaded.gameProviderApiVersion === 1 && typeof loaded.createGameProvider === 'function',
     'GAME_PROVIDER_INVALID', 'A game module must export gameProviderApiVersion 1 and createGameProvider.');
-  const driver = await loaded.createGameProvider({
+  const create = () => loaded.createGameProvider({
     projectId: profile.projectId, projectRoot: profile.root,
     configuration: jsonCopy(profile.game.configuration ?? {}, 'GAME_PROVIDER_INVALID', 65536),
   });
+  const driver = await (discovery ? providerMetadata(create) : create());
   checkOperationContext(operationContext);
   requireExecutionBudget(executionContext);
   return { driver, check: () => checkModule(pin, executionContext) };
@@ -277,8 +279,11 @@ export async function runGameCommand(project, operation, input = {}, { actor, ar
       'GAME_COMMAND_UNKNOWN', 'Unknown game operation.');
     const root = typeof project === 'string' ? project : project?.root;
     requireValue(typeof root === 'string' && root.length > 0, 'GAME_PROJECT_REQUIRED', 'Select a project for game operations.');
-    const canonicalRoot = readPhase(executionContext, () => fs.realpathSync.native(path.resolve(root)));
-    const pin = profilePin({ root: canonicalRoot, profileFile: path.join(canonicalRoot, '.nomera-shift', 'profile.json') }, executionContext);
+    const canonicalRoot = gameFile('GAME_PROJECT_MISSING',
+      () => readPhase(executionContext, () => fs.realpathSync.native(path.resolve(root))));
+    const pin = gameFile('GAME_PROFILE_MISSING', () => profilePin({
+      root: canonicalRoot, profileFile: path.join(canonicalRoot, '.nomera-shift', 'profile.json'),
+    }, executionContext));
     const profile = loadProject(canonicalRoot, { capability: 'game' },
       { operationContext: executionContext });
     checkProfile(profile, pin, executionContext);
@@ -293,7 +298,7 @@ export async function runGameCommand(project, operation, input = {}, { actor, ar
     'GAME_ARGUMENTS_INVALID', 'Use bounded game command options.');
     const loaded = profile.game.adapter === 'toolbox'
       ? { driver: await createToolboxGameProvider(profile), check: () => {} }
-      : await moduleProvider(profile, operationContext, executionContext);
+      : await moduleProvider(profile, operationContext, executionContext, operation === 'capabilities');
     checkOperationContext(operationContext);
     requireExecutionBudget(executionContext);
     const provider = loaded.driver;
@@ -305,12 +310,12 @@ export async function runGameCommand(project, operation, input = {}, { actor, ar
       requireValue(plain(input) && Object.keys(input).every(key => key === 'operation') &&
         (input.operation === undefined || KNOWN.has(input.operation)),
       'GAME_ARGUMENTS_INVALID', 'Capabilities accepts only a known operation filter.');
-      const definitions = jsonCopy(await provider.describe(input.operation), 'GAME_PROVIDER_RESULT_INVALID');
+      const definitions = jsonCopy(await providerMetadata(() => provider.describe(input.operation)), 'GAME_PROVIDER_RESULT_INVALID');
       checkOperationContext(operationContext);
       checkProfile(profile, pin, executionContext);
       loaded.check();
       return { value: { ok: true, kind: 'game-capabilities', projectId: profile.projectId,
-        provider: profile.game.adapter, enabledOperations: [...operations],
+        provider: profile.game.adapter, enabledOperations: [...operations], ...operationAccess(input.operation, operations),
         qualification: 'Configured operations do not prove native readiness or platform support.',
         definitions }, exitCode: 0, content: [] };
     }

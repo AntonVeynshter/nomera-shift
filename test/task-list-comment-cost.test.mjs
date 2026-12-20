@@ -325,9 +325,15 @@ for (const era of ['legacy', 'modern']) {
           }
           const before = snapshot(f);
           const { value, trace } = await observeBodies(() => consumer.call({ taskId: HEAVY_ID }));
-          assert.deepEqual(value, projectTaskMetadata(expected, {
-            projectId: f.profile.projectId, taskId: HEAVY_ID,
-          }));
+          assert.deepEqual(value, {
+            ...projectTaskMetadata(expected, { projectId: f.profile.projectId, taskId: HEAVY_ID }),
+            assignmentStatus: {
+              state: count === 1 ? 'unassigned' : 'live',
+              expiresAt: count === 1 ? null : expected.assignment.expiresAt,
+              lastConfirmationAt: count === 1 ? null : expected.assignment.claimedAt,
+              lastWork: null, activity: 'unknown',
+            },
+          });
           measurements.push([trace.bodyRows, trace.bodyBytes]);
           const full = await observeBodies(() => readTaskSnapshot(f.options, HEAVY_ID));
           assert.deepEqual(full.value, expected);

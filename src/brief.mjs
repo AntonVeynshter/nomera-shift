@@ -1,3 +1,4 @@
+import { assignmentStatus } from './workers/assignment-view.mjs';
 import { compact, overview, taskNotice } from './workers/directive-view.mjs';
 import { addresses, notice } from './workers/addresses.mjs';
 import { createRequire } from 'node:module';
@@ -190,7 +191,8 @@ function verificationAdvice(task, view, actor, profile, questions, dependencies)
 function taskFacts(store, task, view, actor, context, profile) {
   const checkpoint = progress(store, task, context);
   const summary = summarizeTask(task, actor?.sessionUuid, checkpoint);
-  const assignment = lease(task, view.now);
+  const status = assignmentStatus(task, view.now);
+  const assignment = status.state;
   const selected = assignment === 'expired' && actor && view.allowed
     ? store.nextTask({ actor, includeExpired: true, ...(task.role ? { role: task.role } : {}) }) : null;
   const ids = dependencyIds(task.dependencies);
@@ -226,7 +228,7 @@ function taskFacts(store, task, view, actor, context, profile) {
     lastVerified: task.lastVerified, evidence: task.evidence,
     currentTechnicalReview: review ? { decision: review.decision, rationale: review.rationale,
       ...(review.decision === 'accepted' && { reviewRef: review.ref }) } : null,
-    assignment, generation: task.assignmentGeneration, assignmentId: task.assignment?.id ?? null,
+    assignment, assignmentStatus: status, generation: task.assignmentGeneration, assignmentId: task.assignment?.id ?? null,
     holder: uuid(task.assignment?.holder) ? task.assignment.holder : null, expiresAt: task.assignment?.expiresAt ?? null,
     takeover, role: task.role, dependencies,
     criterion: task.acceptance?.criterion, resource: task.resource,
@@ -249,12 +251,13 @@ function compactTask(facts, fits, writeDetail) {
     ...(facts.addressed && { addressed: { count: facts.addressed.count, seq: facts.addressed.seq, seeDetail: true } }),
     restrictions: { seeDetail: true }, blocker: { seeDetail: true }, nextAction: { seeDetail: true },
     ...(access.short && { nextUpdate: access.short }),
-    progress: { seeDetail: true }, assignment: facts.assignment };
+    progress: { seeDetail: true }, assignment: facts.assignment, assignmentStatus: facts.assignmentStatus,
+    expiresAt: facts.expiresAt, ...(facts.holder && { holder: { sessionUuid: facts.holder.sessionUuid } }) };
   if (!fits(result)) {
     const fallback = { ok: true, scope: 'task', omitted: true,
       warning: 'Identifiers exceed budget. Do not start. Read details first.', detail: result.detail };
-    for (const key of ['directives', 'addressed', 'nextUpdate', 'knowledgeRef']) {
-      if (result[key] && fits({ ...fallback, [key]: result[key] })) fallback[key] = result[key];
+    for (const key of ['directives', 'addressed', 'assignmentStatus', 'nextUpdate', 'knowledgeRef', 'holder', 'assignment', 'expiresAt', 'activity']) {
+      if (result[key] != null && fits({ ...fallback, [key]: result[key] })) fallback[key] = result[key];
     }
     requireValue(fits(fallback), 'BRIEF_TOO_LARGE', 'Do not start. Shorten the RPC ID or use task show.');
     fallback.detail = writeDetail(access.detail());
@@ -337,6 +340,30 @@ function recommendations(store, view, actor, excluded, context) {
     }
   }
   return tasks;
+}
+
+// Keep both pending IDs inline before falling back to details. The caller's
+// budget includes the actual continuation and, for MCP, the escaped envelope.
+function pendingPage(result, row, nextOffset, fits) {
+  const item = { id: row.id, omitted: true, assignment: row.assignment, assignmentStatus: row.assignmentStatus,
+    run: row.run, state: row.state, directives: row.directives, action: row.action };
+  if (row.addressed) item.addressed = { count: row.addressed.count, more: 'handoff inbox' };
+  const page = { ...result, more: 'brief --task ID', items: [item], shown: 1, nextOffset };
+  if (fits(page)) return page;
+
+  // The status already carries the lease state. Never shorten either ID,
+  // the work observation, a stop directive or the no-restart warning.
+  delete item.assignment;
+  delete item.state;
+  if (page.reviewers?.live === 0)
+    page.reviewers = { live: 0, warning: 'No independent reviewer on a live lease.' };
+  if (fits(page)) return page;
+  delete page.more;
+  if (fits(page)) return page;
+  item.run = { ...row.run, action: 'No restart. See task.' };
+  if (fits(page)) return page;
+  item.run.action = 'No restart.';
+  return fits(page) ? page : null;
 }
 
 function listBrief(store, view, input, scope, actor, fits, excluded, context, writeDetail) {
@@ -431,7 +458,8 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
   if (directives) result.directives = fits({ ...result, directives, reserve: 'x'.repeat(360) })
     ? directives : compact(directives);
   for (const task of page) {
-    const row = { id: task.id, priority: task.priority, role: task.role, assignment: lease(task, view.now),
+    const status = assignmentStatus(task, view.now);
+    const row = { id: task.id, priority: task.priority, role: task.role, assignment: status.state, assignmentStatus: status,
       run: operation(task, view, actor), blocker: task.blocker, nextAction: task.nextAction || null,
       state: task.state, holder: task.assignment?.holder?.name ?? null, title: shortenUtf8(task.title, 100) };
     if (uuid(task.assignment?.holder)) row.holderId = uuid(task.assignment.holder);
@@ -475,6 +503,10 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
       // Even two valid identifiers can exceed the nested MCP budget. Size
       // the complete one-item page before publishing a single detail.
       if (!canAdd(row)) {
+        if (row.run?.pending) {
+          const inline = pendingPage(result, row, next === tasks.length ? null : next, fits);
+          if (inline) return inline;
+        }
         const item = { id: task.id, omitted: true, detail: 'details:00000000-0000-0000-0000-000000000000',
           run: row.run?.pending ? { pending: true, state: row.run.state, action: 'No restart. Read details first.' }
             : undefined };
@@ -482,6 +514,7 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
         if (row.addressed) item.addressed = { count: row.addressed.count, seeDetail: true };
         if (!canAdd(item)) delete item.id;
         requireValue(canAdd(item), 'BRIEF_TOO_LARGE', 'Do not start. Shorten the RPC ID or use task show.');
+        if (canAdd({ ...item, assignmentStatus: status })) item.assignmentStatus = status;
         item.detail = writeDetail(full);
         return { ...result, items: [item], shown: 1, nextOffset: next === tasks.length ? null : next };
       }
@@ -495,7 +528,8 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
   return result;
 }
 
-export function readBrief(profile, input, actor, context, fits) {
+export { readBrief } from './workers/memory-view.mjs';
+export function baseBrief(profile, input, actor, context, fits) {
   const scope = briefScope(input, actor);
   const registry = validateRoleRegistry(profile.roles ?? []);
   const excluded = new Set();

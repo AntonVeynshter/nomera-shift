@@ -54,6 +54,8 @@ const task = (changes = {}) => ({ projectId: PROJECT, id: 'fixture-task', revisi
   references: [PRIVATE], artifactPaths: [PRIVATE], ...changes });
 const expected = (changes = {}) => ({ ok: true, schema: 'shift.task-metadata.v1',
   projectId: PROJECT, id: 'fixture-task', revision: 7, state: 'open',
+  assignmentStatus: { state: changes.assignment ? (changes.assignment.expiresAt ? 'expired' : 'unknown') : 'unassigned',
+    expiresAt: changes.assignment?.expiresAt ?? null, lastConfirmationAt: null, lastWork: null, activity: 'unknown' },
   assignment: null, run: null, ...changes });
 
 function fixture(t) {
@@ -541,13 +543,14 @@ for (const era of ['legacy', 'modern']) {
       // The actual metadata reader permits launch-attached IDs up to 1000 JS units.
       // Enlarge only this source scenario; keep the ordinary assignment fixture above.
       const boundaryRun = { runId: '', state: 'uninspected' };
+      // No time was stored. Retain the original boundary for the complete legacy payload.
+      const { assignmentStatus, ...boundaryValue } = expected({ state: 'in_progress', assignment, run: boundaryRun });
+      assert.equal(assignmentStatus.state, 'unknown');
       const fittingId = 'task-id:' + '"\\\u{1f600}'.repeat(62) + 'x'.repeat(5);
       const refusingId = fittingId + 'x';
-      const sample = expected({ state: 'in_progress', assignment, run: boundaryRun });
-      const padding = 2048 - bytes(modernFrame(textResult(sample), fittingId));
+      const padding = 2048 - bytes(modernFrame(textResult(boundaryValue), fittingId));
       assert.ok(padding > 0 && padding <= 1000);
       boundaryRun.runId = 'r'.repeat(padding);
-      const boundaryValue = expected({ state: 'in_progress', assignment, run: boundaryRun });
       assert.equal(rpcIdBytes(fittingId), 511);
       assert.equal(rpcIdBytes(refusingId), 512);
       assert.ok(bytes(textResult(boundaryValue)) <= APPLICATION_BYTES);

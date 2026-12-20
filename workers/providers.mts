@@ -224,7 +224,7 @@ const compatible: Adapter = {
   },
 }
 const adapters: Record<Provider['wire'], Adapter> = { openai, anthropic, compatible, local: compatible }
-function headers(keyEnv?: string, claude = false) {
+export function headers(keyEnv?: string, claude = false) {
   const result: Record<string, string> = { 'content-type': 'application/json' }
   if (claude) result['anthropic-version'] = '2023-06-01'
   if (keyEnv) {
@@ -235,7 +235,7 @@ function headers(keyEnv?: string, claude = false) {
   }
   return result
 }
-async function request(url: string, init: RequestInit) {
+export async function request(url: string, init: RequestInit) {
   const res = await fetch(url, { ...init, redirect: 'error', credentials: 'omit' })
   if (!res.ok) {
     await res.body?.cancel()

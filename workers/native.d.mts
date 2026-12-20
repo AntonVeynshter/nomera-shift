@@ -1,4 +1,11 @@
 // Narrow contracts at the existing ESM boundary. No runtime adapters.
+declare module '*roles.mjs' {
+  export function assignmentTimeMs(value: unknown): number
+  export function holderUuid(value: unknown): string | undefined
+  export function leaseFacts(task: object, now: number): { state: 'live' | 'expired' | 'unknown' | 'unassigned' }
+  export function assignmentConfirmationTimes(assignment: unknown, intervalMs: number): { lastConfirmationAt: string | null }
+}
+
 declare module '*store.mjs' {
   export function openStore(options: object): import('./core.mjs').Store
 }
@@ -33,7 +40,11 @@ declare module '*brief.mjs' {
     fits: (v: unknown) => boolean,
   ): object
 }
+declare module '*errors.mjs' {
+  export function fail(code: string, message: string): never
+}
 declare module '*execution-context.mjs' {
+  export function isExecutionControlError(error: unknown): boolean
   export function createExecutionContext(): object
 }
 declare module '*usage-ledger.mjs' {

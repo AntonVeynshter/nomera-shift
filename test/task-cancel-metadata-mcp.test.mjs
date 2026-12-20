@@ -133,6 +133,8 @@ for (const era of ['legacy', 'modern']) {
       await showUnchanged(f, session, task, {
         ok: true, schema: 'shift.task-metadata.v1', projectId: PROJECT,
         id: task.id, revision: task.revision, state: 'in_progress',
+        assignmentStatus: { state: 'live', expiresAt: task.assignment.expiresAt,
+          lastConfirmationAt: new Date(2000000000000).toISOString(), lastWork: null, activity: 'unknown' },
         assignmentGeneration: 1, role: ROLE, resource: RESOURCE,
         assignment: { id: task.assignment.id, generation: 1,
           holder: { sessionUuid: f.actor.sessionUuid, name: f.actor.name },
@@ -153,6 +155,7 @@ for (const era of ['legacy', 'modern']) {
       await showUnchanged(f, session, persisted, {
         ok: true, schema: 'shift.task-metadata.v1', projectId: PROJECT,
         id: persisted.id, revision: persisted.revision, state: 'cancelled',
+        assignmentStatus: { state: 'unassigned', expiresAt: null, lastConfirmationAt: null, lastWork: null, activity: 'unknown' },
         assignmentGeneration: 2, role: ROLE, resource: RESOURCE, assignment: null, run: null,
       });
     });

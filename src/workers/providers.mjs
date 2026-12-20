@@ -204,7 +204,7 @@ const compatible = {
     },
 };
 const adapters = { openai, anthropic, compatible, local: compatible };
-function headers(keyEnv, claude = false) {
+export function headers(keyEnv, claude = false) {
     const result = { 'content-type': 'application/json' };
     if (claude)
         result['anthropic-version'] = '2023-06-01';
@@ -218,7 +218,7 @@ function headers(keyEnv, claude = false) {
     }
     return result;
 }
-async function request(url, init) {
+export async function request(url, init) {
     const res = await fetch(url, { ...init, redirect: 'error', credentials: 'omit' });
     if (!res.ok) {
         await res.body?.cancel();

@@ -151,3 +151,7 @@ The worker checks tariff applicability before search or inference. A service tie
 ## MCP
 
 Launch the existing [caller-bound server](mcp-caller-mode.md) with `SHIFT_EXTENSIONS=1` to expose `shift_knowledge` and `shift_ai`. The default read-only catalogue stays unchanged. Use the same operator launch controls as the CLI. Keep operator mode in a dedicated trusted client. An input example is `{"action":"search","input":"{\"q\":\"readHeader\"}"}`. `input` is JSON text. Optional `offset` and `snapshot` are adjacent arguments. Use `run` plus `tick` for a bounded manual invocation. The long-running `serve` and `watch` commands are CLI-only. Do not infer completion from an enqueue response.
+
+## Hybrid memory
+
+See [actions, CLI and MCP examples](hybrid.md) for coverage, recovery, graph traversal, local retrieval and opt-in worker calls.

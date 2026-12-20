@@ -1,3 +1,4 @@
+import { assignmentStatus, inlineAssignmentStatus } from './workers/assignment-view.mjs';
 import { compact } from './workers/directive-view.mjs';
 import fs from 'node:fs';
 import { nextUpdate } from './next-update.mjs';
@@ -211,6 +212,7 @@ function essentialView(view, outcomePointer) {
         resource: wholeReference(task.resource, 128, view.detail, '/task/resource'),
         ...(task.selectionReason ? { selectionReason: wholeReference(task.selectionReason, 128, view.detail, '/task/selectionReason') } : {}),
         generation: task.generation,
+        ...(task.assignmentStatus && { assignmentStatus: task.assignmentStatus }),
         assignment: task.assignment ? { id: task.assignment.id, generation: task.assignment.generation, holderId: task.assignment.holderId,
           ...(Object.hasOwn(task.assignment, 'renewalNumber') ? { renewalNumber: task.assignment.renewalNumber } : {}),
           ...(Object.hasOwn(task.assignment, 'expiresAt') ? { expiresAt: task.assignment.expiresAt } : {}),
@@ -267,10 +269,11 @@ function essentialView(view, outcomePointer) {
   };
 }
 
-export function formatBounded(value, { actorId, maxBytes = MAX_OUTPUT_BYTES, writeDetail, includeAcceptance = false } = {}) {
+export function formatBounded(value, { actorId, maxBytes = MAX_OUTPUT_BYTES, writeDetail, includeAcceptance = false, includeAssignmentStatus = false } = {}) {
   requireValue(Number.isInteger(maxBytes) && maxBytes >= 1024 && maxBytes <= MAX_OUTPUT_BYTES,
     'OUTPUT_BUDGET_INVALID', 'The output budget must be between 1024 and 2048 UTF-8 bytes.');
   let view = projected(value, actorId);
+  if (includeAssignmentStatus && view.task) view.task.assignmentStatus = assignmentStatus(value.task);
   const projectionChanged = Boolean(value?.task);
   const outcomePointer = value?.task?.run?.inspection?.outcome ? '/task/run/inspection/outcome' : '/task/run/outcome';
   const encodeFinal = (baseline = encode(view)) => {
@@ -345,6 +348,12 @@ export function formatBounded(value, { actorId, maxBytes = MAX_OUTPUT_BYTES, wri
     // The unmodified task remains in the already-published detail record.
     delete view.task.technicalAcceptance;
     delete view.task.authorAcceptance;
+    encoded = encode(view);
+  }
+  if (byteLength(encoded) > maxBytes && view.task?.assignmentStatus) {
+    const { assignmentStatus: status, ...task } = view.task;
+    const compact = { ...task, assignment: inlineAssignmentStatus(task.assignment, status) };
+    view.task = byteLength(encode({ ...view, task: compact })) <= maxBytes ? compact : task;
     encoded = encode(view);
   }
   requireValue(byteLength(encoded) <= maxBytes, 'OUTPUT_ID_BUDGET_EXCEEDED', 'The complete identifiers exceed the output budget. Use shorter configured identifiers.');

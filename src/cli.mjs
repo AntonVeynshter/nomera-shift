@@ -714,7 +714,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       'The complete request lookup identity exceeds its recovery frame.');
     return { output: encode(recovery), exitCode: 1 };
   };
-  const finishOutput = (value, exitCode = 0, { includeAcceptance = false } = {}) => {
+  const finishOutput = (value, exitCode = 0, { includeAcceptance = false, includeAssignmentStatus = false } = {}) => {
     if (nativeHistoricalReceipt()) return historicalOutput(value, exitCode, { publish: true });
     const writeDetail = profile && !outboxCommand && !sourceCommand && !doctorCommand &&
       !preflightCommand && !taskListCommand &&
@@ -728,7 +728,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     }
     const output = formatTaskReceipt(lifecyclePresentation(value), {
       receipt: committedMutationFacts ? committedResult : undefined, committed: committedEvidence,
-      actorId: actor?.sessionUuid, includeAcceptance,
+      actorId: actor?.sessionUuid, includeAcceptance, includeAssignmentStatus,
       // An observation document cannot stand in for the complete task result.
       writeDetail: writeDetail ? () => writeDetail(value) : undefined,
     });
@@ -2099,7 +2099,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
         const info = store.directives && taskNotice(store.directives(), actor, current);
         return { ...current, ...(incoming && { addressed: incoming }), ...(info && { directives: info }) };
       });
-      return finishStoreRead({ ok: true, task }, { includeAcceptance: true });
+      return finishStoreRead({ ok: true, task }, { includeAcceptance: true, includeAssignmentStatus: true });
     }
     if (action === 'verify') {
       const task = store.getTask(id);

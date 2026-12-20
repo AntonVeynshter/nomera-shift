@@ -45,6 +45,7 @@ export type Task = {
   runHistory?: object[]
   nextAction: string
   updatedAt: string
+  dependencies?: string[]
   resource?: string
 }
 export type Profile = {

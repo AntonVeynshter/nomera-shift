@@ -1,3 +1,4 @@
+import { gameAdvice } from './workers/game-diagnostics.mjs';
 import { discoverProject } from './profile-composition.mjs';
 import { createExecutionContext } from './execution-context.mjs';
 import { fail, requireValue } from './errors.mjs';
@@ -17,6 +18,10 @@ const NO_ACTOR = new Set(['builds', 'status', 'owner-status', 'compare', 'run-re
 function gameOutput(value, profile, actor, operationContext) {
   const output = formatBounded(value, { actorId: actor?.sessionUuid, writeDetail: detailWriter(profile, { operationContext }) });
   const projected = JSON.parse(output);
+  if (projected.shortened && value.kind === 'game-capabilities' && value.operationAccess) {
+    return JSON.stringify({ ...projected, operationAccess: value.operationAccess, qualification: value.qualification,
+      next: 'Use game details with this reference for the complete definitions.' }) + '\n';
+  }
   if (!projected.detail || !projected.shortened || value.kind !== 'game-result') return output;
   const brief = { ok: value.ok, kind: value.kind, operation: value.operation, projectId: value.projectId,
     provider: value.provider, detail: projected.detail, shortened: true, imageCount: value.imageCount ?? 0,
@@ -179,9 +184,10 @@ export async function runGameCLI({ flags, positional }, { cwd = process.cwd(), e
       ? savedImage?.receipt?.providerCalled ?? (typeof details?.providerCalled === 'boolean' ? details.providerCalled : null)
       : completed !== undefined || details?.providerCalled === true;
     const code = completed || savedImage ? 'GAME_RESULT_OUTPUT_FAILED' : safeCode(error);
+    const advice = providerCalled === false ? gameAdvice(code) : undefined;
     const value = {
       ok: false, kind: 'game-error', operation: typeof operation === 'string' && operation.length <= 64 ? operation : null,
-      error: { code, message: savedImage
+      error: advice ? { code, ...advice } : { code, message: savedImage
         ? 'The image client returned, but its output could not be returned. Inspect the existing result and image artifact before another action.'
         : completed
         ? 'The game provider returned, but output could not be saved. Inspect the same session or process before another action.'
