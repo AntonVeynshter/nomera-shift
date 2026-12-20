@@ -20,7 +20,17 @@
     "check:workers": "tsc -p workers --noEmit && tsc -p test/workers --noEmit",
     "demo:workers": "node --test test/workers-demo.test.mjs",
     "test:workers": "node --test --test-concurrency=1 test/knowledge-workers.test.mjs test/ai-workers.test.mjs test/workers-demo.test.mjs",
-    "measure:workers": "node --test test/workers/benchmark.mts"
+    "measure:workers": "node --test test/workers/benchmark.mts",
+    "test:directives": "node --test test/workers/directives.mts",
+    "test:handoff": "node --test test/handoffs.test.mjs",
+    "demo:handoff": "node --test test/workers/address-demo.mts",
+    "verify:models": "node verification/check.mts",
+    "verify:faults": "node verification/check.mts --faults",
+    "test:generated": "node test/workers/generated.mts",
+    "test:extended": "node test/workers/generated.mts --extended",
+    "verify:mutations": "node verification/mutations.mts",
+    "check:verification": "tsc -p verification --noEmit",
+    "measure:handoff": "node test/workers/measure-handoff.mts"
   },
   "files": [
     "bin",
@@ -43,11 +53,13 @@
     "docs/deployments.md",
     "docs/detail-content-reuse.md",
     "docs/diagnostics.md",
+    "docs/directives.md",
     "docs/game-image-output.md",
     "docs/game-observer.md",
     "docs/game-runtime.md",
     "docs/game-source-manifest.md",
     "docs/game-toolbox-adapter.md",
+    "docs/handoffs.md",
     "docs/lifecycle.md",
     "docs/mcp-caller-mode.md",
     "docs/mcp-game-adapter.md",
@@ -84,6 +96,7 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "24.19.5",
+    "fast-check": "5.0.1",
     "typescript": "5.9.3"
   },
   "bundleDependencies": [

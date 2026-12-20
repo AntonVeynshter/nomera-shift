@@ -228,7 +228,8 @@ test('completed small history and empty selection survive expiry with only requi
     oneRead(result, command.method);
     assert.equal(result.control.context.remainingMs(), 0);
     if (command.method === 'nextTask') {
-      assert.equal(result.seen.reads[0].value, null);
+      assert.deepEqual(result.seen.reads[0].operands, [{ role: 'no-matching-role' }, true]);
+      assert.deepEqual(result.seen.reads[0].value, { task: null });
       assert.equal(result.reply.task, null);
     } else {
       assert.deepEqual(result.reply.items, []);
@@ -254,7 +255,9 @@ test('expired oversized task reads refuse new detail publication without mutatin
   for (const { command, observed } of results) {
     const result = observed.result;
     oneRead(result, command.method);
-    assert.ok(Buffer.byteLength(JSON.stringify(result.seen.reads[0].value), 'utf8') > 2048,
+    const native = result.seen.reads[0].value;
+    if (command.method === 'nextTask') assert.deepEqual(native, { task: native.task });
+    assert.ok(Buffer.byteLength(JSON.stringify(command.method === 'nextTask' ? native.task : native), 'utf8') > 2048,
       'The real native result requires more than the ordinary output budget.');
     assert.equal(result.control.context.remainingMs(), 0);
     assert.equal(result.raw.exitCode, 1, result.raw.output);

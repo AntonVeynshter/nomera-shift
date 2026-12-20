@@ -405,7 +405,7 @@ export function joinRole(store, profile, request, actor, { operationContext, bef
       ? store.takeoverTask(taskId, input, context, { includeOutcome: true, ...(outcomeContext ? { outcomeContext } : {}) })
       : store.claimTask(taskId, input, context, { includeOutcome: true, ...(outcomeContext ? { outcomeContext } : {}) });
     // Return the actual receipt before any formatting or further deadline check.
-    return { outcome, presentation };
+    return { outcome, presentation: outcome.directives ? { ...presentation, directives: outcome.directives } : presentation };
   };
   const replayJoin = (history, retainedContext) => {
     const context = retainedContext ?? observedContext(null, history).context;

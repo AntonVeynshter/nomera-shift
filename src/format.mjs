@@ -1,3 +1,4 @@
+import { compact } from './workers/directive-view.mjs';
 import fs from 'node:fs';
 import { nextUpdate } from './next-update.mjs';
 import path from 'node:path';
@@ -44,6 +45,8 @@ export function summarizeTask(task, actorId, previousProgress) {
   const update = nextUpdate(task, previousProgress);
   return {
     id: task.id,
+    ...(task.addressed && { addressed: task.addressed }),
+    ...(task.directives && { directives: task.directives }),
     revision: task.revision,
     state: task.state,
     role: task.role ?? null,
@@ -110,6 +113,7 @@ function projected(value, actorId) {
     ...(value.reviewRef ? { reviewRef: value.reviewRef } : {}),
     ...(value.reviewDecision ? { reviewDecision: value.reviewDecision } : {}),
     ...(value.selection ? { selection: structuredClone(value.selection) } : {}),
+    ...(value.directives && { directives: value.directives }),
     ...(value.kind === 'role-next' && value.roleContext ? { roleContext: structuredClone(value.roleContext) } : {}),
     ...(value.replayed ? { replayed: true, note: 'Committed request result; use task show for current state.' } : {}),
     task: summarizeTask(value.task, actorId),
@@ -189,6 +193,7 @@ function essentialView(view, outcomePointer) {
       ...(view.kind ? { kind: view.kind } : {}),
       ...(view.asOf ? { asOf: view.asOf } : {}),
       ...(view.reviewRef ? { reviewRef: view.reviewRef } : {}),
+      ...(view.directives && { directives: compact(view.directives) }),
       ...(view.selection?.basis && view.selection?.action &&
         { selection: { action: view.selection.action, basis: view.selection.basis, seeDetail: true } }),
       ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
@@ -198,6 +203,8 @@ function essentialView(view, outcomePointer) {
         ...(view.error.causeCode === undefined ? {} : { causeCode: view.error.causeCode }) } } : {}),
       task: {
         id: task.id,
+        ...(task.directives && { directives: compact(task.directives) }),
+        ...(task.addressed && { addressed: { count: task.addressed.count, seq: task.addressed.seq, seeDetail: true } }),
         revision: task.revision,
         state: task.state,
         role: task.role,

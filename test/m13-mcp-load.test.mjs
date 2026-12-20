@@ -12,7 +12,7 @@ test('M13 retains bounded current state across 5000 measured MCP calls and 30 lo
     const base = process.env.NOMERA_SHIFT_M13_LOAD_EVIDENCE_DIR ?? os.tmpdir();
     const evidenceDirectory = fs.mkdtempSync(path.join(base, 'm13-mcp-load-'));
     const summary = await runMcpLoad({ applicationCalls: 5000, logicalClients: 30,
-      concurrency: 5, evidenceDirectory, label: 'required-5000-30' });
+      concurrency: 5, completeReads: 100, evidenceDirectory, label: 'required-5000-30' });
     t.diagnostic(JSON.stringify({ evidenceDirectory, summary }));
     assert.equal(summary.unexpected, 0, 'All unexpected errors are retained in observations.jsonl');
     assert.equal(summary.transportErrors, 0);
@@ -30,7 +30,8 @@ test('M13 retains bounded current state across 5000 measured MCP calls and 30 lo
     assert.equal(summary.clientSdkPeaks._responseHandlers, 1);
     assert.equal(summary.clientSdkPeaks._timeoutInfo, 1);
     assert.equal(summary.observerWirePendingPeak, 1);
-    assert.equal(summary.pages.completeReads, 60);
+    // Five data pages plus an explicit EOF per read keep the 600 page RPCs.
+    assert.equal(summary.pages.completeReads, 100);
     assert.equal(summary.pages.sent, 600);
     assert.equal(summary.pages.sent, summary.pages.responses);
     assert.equal(summary.control.sent, summary.control.responses);

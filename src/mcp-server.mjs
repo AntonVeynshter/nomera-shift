@@ -1,3 +1,4 @@
+import { compact as compactDirectives, withNotices } from './workers/directive-view.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +20,7 @@ import { GAME_OPERATIONS, runGameCommand } from './game.mjs';
 import { createGameTestCheckpoint } from './game-test-checkpoint.mjs';
 import { initializeProjectState } from './project-initialization.mjs';
 import { runGameImageOutput } from './game-image-output.mjs';
-import { detailWriter, readDetailPage, formatBounded } from './format.mjs';
+import { detailWriter, readDetailPage, formatBounded, MAX_OUTPUT_BYTES } from './format.mjs';
 import { taskReceiptFacts as receiptFacts, formatTaskReceipt, projectCommittedRequest, projectMatchedTaskCommit, committedTaskFacts, compactTaskFailure } from './task-receipt.mjs';
 import { TASK_OPERATION_REGISTRY, normalizeTaskOperationMCP, dispatchTaskOperation, taskOperationContext, authorizeTaskOperation, inspectFinalRelease, isDefiniteTaskRefusal, storedTextRefusal } from './task-operations.mjs';
 import { inspectRun, inspectedResultValidator } from './runner.mjs';
@@ -674,7 +675,7 @@ const DEFINITIONS = [
 
   {
     name: 'shift_details_show',
-    description: 'Read an existing immutable task detail in UTF-8 byte pages. Continue with nextOffset until null. This does not repeat the original operation or publish a new detail.',
+    description: 'Read an existing immutable task detail in UTF-8 byte pages. A brief with nextUpdate.noteOffset zero puts lastNote first. Continue with nextOffset until null for the full snapshot. This does not repeat the original operation or publish a new detail.',
     inputSchema: {
       type: 'object', properties: {
         detail: { type: 'string', pattern: '^[dD][eE][tT][aA][iI][lL][sS]:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' },
@@ -863,14 +864,14 @@ function taskMetadataReadError(error) {
   return taskMetadataError(code);
 }
 
-async function taskMetadataResult(profile, input, taskReader, requestId, operationContext) {
+async function taskMetadataResult(profile, input, taskReader, requestId, operationContext, directiveActor) {
   let task;
   try {
     // Metadata reads share the caller budget and exclude write-side maintenance.
     const { cleanupDetails: _cleanupDetails, ...helper } = taskStoreOptions(profile);
     task = await taskReader({
       kind: profile.kind, dbPath: profile.dbPath, projectId: profile.projectId,
-      ...helper, operationContext,
+      ...helper, operationContext, ...(directiveActor && { directiveActor }),
     }, input.taskId, { section: 'metadata' });
   } catch (error) {
     return taskMetadataReadError(error);
@@ -878,6 +879,9 @@ async function taskMetadataResult(profile, input, taskReader, requestId, operati
   let payload;
   try {
     payload = projectTaskMetadata(task, { projectId: profile.projectId, taskId: input.taskId });
+    if (taskReader === readTaskSnapshot)
+      payload = withNotices(payload, task.directives, task.addressed,
+        candidate => taskResultFits(textResult(candidate), requestId));
   } catch {
     return taskMetadataError('TASK_METADATA_INVALID');
   }
@@ -993,7 +997,7 @@ async function taskTextResult(profile, input, taskReader, requestId) {
 }
 
 function taskNextResult(profile, input, requestId, actor) {
-  let selected, selection;
+  let selected, selection, directives;
   try {
     const helper = taskStoreOptions(profile);
     const store = openStore({
@@ -1007,9 +1011,8 @@ function taskNextResult(profile, input, requestId, actor) {
           ...(role.leaseMs === undefined ? {} : { leaseMs: role.leaseMs }) }])),
     });
     try {
-      if (actor) ({ task: selected, selection } = store.nextTask({ ...input, actor, personal: true,
-        includeExpired: true, focusTaskIds: profile.policy?.focusTaskIds }));
-      else selected = store.nextTask(input);
+      ({ task: selected, selection, directives } = store.nextTask(actor ? { ...input, actor, personal: true,
+        includeExpired: true, focusTaskIds: profile.policy?.focusTaskIds } : input, true));
     } finally {
       store.close();
     }
@@ -1028,7 +1031,8 @@ function taskNextResult(profile, input, requestId, actor) {
     }
   }
   const payload = { ok: true, schema: 'shift.task-next-metadata.v1', projectId: profile.projectId,
-    advisory: true, task, ...(selection && { selection }) };
+    advisory: true, task, ...(selection && { selection }), ...(directives && { directives }) };
+  if (directives && !taskResultFits(textResult(payload), requestId)) payload.directives = compactDirectives(directives);
   let result = textResult(payload);
   if (selection && !taskResultFits(result, requestId)) {
     const { action, basis, skipped } = selection;
@@ -2763,7 +2767,8 @@ function taskOperationOutput(profile, outcome, actor, writerFactory, operationCo
     detail = writer(value);
     return detail;
   };
-  const value = { ok: true, kind: 'task-mutation', ...outcome.result, ...presentation, replayed: outcome.replayed };
+  const value = { ok: true, kind: 'task-mutation', ...outcome.result, ...presentation, replayed: outcome.replayed,
+    ...(outcome.directives && { directives: outcome.directives }) };
   for (const maxBytes of [1792, 1536, 1280, 1024]) {
     let projected;
     try {
@@ -3565,7 +3570,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       else if (taskInventory)
         result = await taskInventoryResult(profile, parsed.value, inventoryReader, context.mcpReq.id);
       else if (taskMetadata)
-        result = await taskMetadataResult(profile, parsed.value, taskReader, context.mcpReq.id, operationContext);
+        result = await taskMetadataResult(profile, parsed.value, taskReader, context.mcpReq.id, operationContext, binding?.actor);
       else if (taskAcceptance)
         result = await taskAcceptanceResult(profile, taskAcceptanceInput, taskReader, context.mcpReq.id);
       else if (taskText)
@@ -3574,20 +3579,22 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
         let page, present = textResult;
         try {
           page = readDetailPage(profile, taskDetailsInput.detail, {
-            offset: taskDetailsInput.offset, operationContext,
+            // Read a bounded candidate once. Repackage against the real RPC
+            // envelope below, including escapes and the caller's request ID.
+            offset: taskDetailsInput.offset, operationContext, maxOutputBytes: MAX_OUTPUT_BYTES,
           });
         } catch (error) {
           // Only this native reader's completed page can accompany its close failure.
           // Project the fixed page fields; never forward arbitrary error.result data.
           const observed = error instanceof Error
             ? Object.getOwnPropertyDescriptor(error, 'result')?.value : undefined;
-          const count = typeof observed?.chunk === 'string' && observed.chunk.length <= 512
+          const count = typeof observed?.chunk === 'string' && observed.chunk.length <= MAX_OUTPUT_BYTES
             ? Buffer.byteLength(observed.chunk, 'utf8') : -1;
           const offset = taskDetailsInput.offset, end = offset + count;
           if (observed?.ok !== true || observed.kind !== 'detail-page' ||
               observed.detail !== taskDetailsInput.detail || observed.offset !== offset ||
               !Number.isSafeInteger(observed.totalBytes) || observed.totalBytes < end ||
-              count < 0 || count > 512 || (count === 0 && offset !== observed.totalBytes) ||
+              count < 0 || count > MAX_OUTPUT_BYTES || (count === 0 && offset !== observed.totalBytes) ||
               observed.nextOffset !== (end < observed.totalBytes ? end : null)) throw error;
           page = { ok: true, kind: 'detail-page', detail: taskDetailsInput.detail, offset,
             nextOffset: observed.nextOffset, totalBytes: observed.totalBytes, chunk: observed.chunk };

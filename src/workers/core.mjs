@@ -31,6 +31,10 @@ export const label = z
     .min(1)
     .max(200)
     .regex(/^[^\p{Cc}]+$/u);
+// Native task identities are exact keys, not display labels. Refuse unsupported
+// keys explicitly instead of normalizing a different legitimate recipient.
+export const taskKey = z.string().min(1).max(200).regex(/^[^\p{Cc}]+$/u)
+    .refine((value) => value.trim().length > 0);
 export const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/);
 export const text = z.string().trim().min(1).max(4000);
 export const integer = (max, min = 0) => z.number().int().min(min).max(max);
@@ -48,16 +52,20 @@ export function admin(actor) {
     check(process.env.SHIFT_WORKER_ADMIN === actor.sessionUuid, 'OWNER_LAUNCH_REQUIRED');
 }
 export const reload = (p) => loadProject(p.root, { purpose: 'task', capability: 'task' });
-export function native(p, fn, write = false) {
+export function native(p, fn, write = false, addressed = false) {
     const store = openStore({
         ...taskStoreOptions(p),
         readOnly: !write,
         initialize: false,
         rolePolicies: Object.fromEntries((p.roles ?? []).map((r) => [r.id, r])),
-        authorize: (arg) => ['claim', 'release', 'comment', 'create'].includes(arg.action) && authorizeTaskOperation(p, arg),
+        authorize: (arg) => arg.action === 'directive' ? addressed && !!arg.actor &&
+            (process.env.SHIFT_WORKER_ADMIN === arg.actor.sessionUuid ||
+                authorizeTaskOperation(p, { ...arg, action: 'reassign' })) :
+            (addressed ? ['handoff', 'comment', 'reassign'] : ['claim', 'release', 'comment', 'create'])
+                .includes(arg.action) && authorizeTaskOperation(p, arg),
     });
     try {
-        return fn(store);
+        return write ? fn(store) : store.readSnapshot(() => fn(store));
     }
     finally {
         store.close();

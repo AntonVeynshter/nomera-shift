@@ -1,3 +1,5 @@
+import { stopped } from './workers/directive-view.mjs';
+import { addresses } from './workers/addresses.mjs';
 import { canRecordContinuation, roleJoinClaimInput } from './roles.mjs';
 import { independentReviewPolicy } from './manual-review-policy.mjs';
 import { summarizeTask } from './format.mjs';
@@ -42,6 +44,7 @@ function advise(ctx, view, graph) {
 function direction(row, view, graph, advice, actor) {
   const t = row.task;
   if (pending(t)) return runInfo(t, view, actor).action;
+  if (t && stopped(view.orders, actor, t)) return 'Paused by directive. Check task brief.';
   if (!t || row.cycleTo || row.reasons.includes('unknown prerequisite')) return 'Check missing data or cycle';
   const limit = assignmentLimitAdvice(t, view.now);
   if (limit) return limit;
@@ -66,7 +69,7 @@ function summary(ctx, view, graph, advice) {
   const { rows, complete } = graph;
   for (const row of rows) row.action = direction(row, view, graph, advice, ctx.actor);
   const target = view.byId.get(ctx.input.task);
-  const header = { ok: true, observedAt: view.observedAt, roots: graph.roots.length, causesOrWork: rows.length,
+  const header = { ok: true, ...(view.directives && { directives: view.directives }), observedAt: view.observedAt, roots: graph.roots.length, causesOrWork: rows.length,
     targetState: target?.state, order: 'Role criticality, priority, distinct impact, ID',
     counts: complete ? 'In scope: affected transitively / relieved of last dependency only. No launch grant.'
       : 'Incomplete graph. Impact and readiness unknown.',
@@ -113,6 +116,16 @@ function project(ctx) {
       card?.comments, card?.currentTechnicalReview, card?.acceptance?.criterion]));
     return card;
   }
+  const inbox = addresses(ctx.store.handoffs());
+  const causes = new Map();
+  for (const [task, entries] of inbox) {
+    if (!graph.scope.has(task)) continue;
+    for (const d of entries) {
+      if (!view.byId.get(task)?.dependencies?.includes(d.source) || view.byId.get(d.source)?.state === 'completed') continue;
+      if (!causes.has(d.source)) causes.set(d.source, new Set());
+      causes.get(d.source).add(d.seq);
+    }
+  }
   const facts = rows.map(({ id }) => {
     const card = observe(id);
     const summary = card && summarizeTask(card, uuid(ctx.actor));
@@ -128,11 +141,14 @@ function project(ctx) {
         requiresReview && !review ? 'Independent review required' :
           review ? 'Recorded review: ' + review.decision + '. Recheck evidence.' :
             card.run?.state === 'completed' ? 'See task brief for checks' : undefined;
-    return { questions, checks, update };
+    const relevant = [...(causes.get(id) ?? [])];
+    const addressed = relevant.length ? { count: relevant.length, seq: relevant[0] } : null;
+    if (addressed) identities.set(id, digest([identities.get(id), relevant]));
+    return { questions, checks, update, addressed };
   });
   const scope = [...graph.scope].sort();
   for (const id of scope) if (!identities.has(id)) observe(id);
-  const snapshot = digest([origin, scope, rows.map(row => row.id), [...identities]]);
+  const snapshot = digest([origin, scope, view.orders, rows.map(row => row.id), [...identities]]);
   stale(!ctx.page || ctx.page[0] === snapshot);
   const headerAt = summary(ctx, view, graph, advice);
   const continuation = next => next === rows.length ? {} :
@@ -140,12 +156,13 @@ function project(ctx) {
   return bounded(ctx, headerAt, ctx.page?.[1] ?? 0, rows.length, i => {
     const row = rows[i], task = row.task;
     const route = graph.path(row.id);
-    const { questions, checks, update } = facts[i];
+    const { questions, checks, update, addressed } = facts[i];
     return (note, limit) => {
       const short = limit <= 96;
       const path = route.length > 5 ? [route[0], ...route.slice(-2)] : route;
       const links = row.holdsFor ?? (task?.state === 'cancelled' ? row.parents : []);
-      return { id: row.id, reasons: row.reasons, action: row.action,
+      return { id: row.id, ...(addressed && { addressed: { count: addressed.count,
+          seq: addressed.seq, see: 'handoff show', gateUnchanged: true } }), reasons: row.reasons, action: row.action,
         path: short && route.length > 1 ? undefined : path,
         pathOmitted: short && route.length > 1 ? route.length : route.length - path.length || undefined,
         affected: row.affected, relieved: row.relieved, cycleTo: row.cycleTo,

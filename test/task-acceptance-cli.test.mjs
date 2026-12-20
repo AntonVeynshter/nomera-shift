@@ -57,6 +57,8 @@ test('only CLI task next, task show and role next inline fitting acceptance', as
           assert.equal(filters.personal, true);
           return { task: structuredClone(task), selection: { action: 'claim', basis: 'queue' } };
         },
+        readSnapshot(read) { return read(); },
+        handoffs() { return []; },
         getTask(id) {
           calls.show += 1;
           assert.equal(id, task.id);

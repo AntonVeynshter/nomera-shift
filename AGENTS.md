@@ -5,7 +5,7 @@ Read the [overview](README.md), [agent guide](docs/agent-guide.md) and the selec
 ## Start a session
 
 1. Confirm the installed entry, project ID and your own session UUID and name. For CLI calls use `--project PATH --agent-id UUID --agent NAME`. A successor uses a new UUID. MCP uses the identity and project bound at launch. Check the actual tool list.
-2. Start with `brief --me`. Use `brief` for priorities, `brief --role ROLE` for your queue and `brief --task ID` for a known task. On older releases use `task list` and `task show ID`. Check role instructions with `role show ROLE`.
+2. Start with `brief --me`. If `addressed` is present, read the [current handoffs](docs/handoffs.md) for the task before following an older plan. Follow `knowledgeRef` with `knowledge hints`. Use `brief` for priorities, `brief --role ROLE` for your queue and `brief --task ID` for a known task. On older releases use `task list` and `task show ID`. Check role instructions with `role show ROLE`.
 3. Read the actual task and required details. Check revision, holder, lease, assignment ID, generation, unresolved questions, criterion, latest progress and any run. Compare earlier plans with current evidence and history. Use `blockers --task ID` for dependencies and shared resources.
 4. If required information is missing or refused, keep the exact refusal and use the project's owner channel. Continue authorized independent work. Never bypass a refusal through another reader, copied data, policy edits or a replacement project.
 

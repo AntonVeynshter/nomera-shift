@@ -51,6 +51,8 @@ test('valid task show opens a reader, reads the exact task and closes once', asy
       options = value;
       calls.push('open');
       return {
+        readSnapshot(read) { return read(); },
+        handoffs() { return []; },
         getTask(id) { calls.push('getTask:' + id); return task; },
         close() { calls.push('close'); },
       };

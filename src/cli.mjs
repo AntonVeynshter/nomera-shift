@@ -292,7 +292,7 @@ async function runTaskAuthorOperation(profile, input, actor, {
     'TASK_OPERATION_RESULT_INVALID', 'The task service did not return its complete request result.');
     outcome = received;
     requireExecutionBudget(operationContext);
-    const output = formatTaskReceipt({ ok: true, ...result, replayed: received.replayed }, {
+    const output = formatTaskReceipt({ ok: true, ...result, replayed: received.replayed, directives: received.directives }, {
       receipt: result, actorId: actor.sessionUuid, writeDetail: detailWriter(profile, { operationContext }),
     });
     requireValue(Buffer.byteLength(output, 'utf8') <= MAX_OUTPUT_BYTES,
@@ -568,21 +568,21 @@ function help() {
       'nomera-shift source read PATH [--line N | --offset N --snapshot H] [--sha256 H]',
       'nomera-shift source list DIR [--count-before UTC [--count-extensions EXTS]] | find PATH --literal TEXT | paths DIR --literal TEXT',
       'nomera-shift source find PATH | source paths DIR --literal TEXT --project PATH',
-      'nomera-shift changes | blockers | brief --help',
+      'nomera-shift changes|blockers|brief --help',
       'nomera-shift task create --help',
       'nomera-shift task comment ID --text TEXT [--question]', 'nomera-shift task list --help',
-      'nomera-shift task next | show ID | claim ID | (release|edit|close-as-not-relevant|takeover|reopen) ID',
-      'nomera-shift task transfer ID | reassign ID --help',
+      'nomera-shift task next | show ID | claim ID | release ID | edit ID | close-as-not-relevant ID | takeover ID | reopen ID',
+      'nomera-shift task transfer | reassign ID --help',
       'nomera-shift task renew ID --renewal-number N --progress TEXT --evidence REF [--next TEXT] | bind-resource ID --resource ID',
       'nomera-shift role list | show ROLE | next [--role ROLE] [--wait-ms N] | join',
       'nomera-shift task start ID --command REF --attempt ID [--intent-only --request-id ID --revision N --assignment ID --generation N --policy-revision null|N] | wait ID --run RUN_ID --next TEXT [--receipt REF] [--release]',
       'nomera-shift task resume ID | verify ID | finish ID --evidence REF',
       'nomera-shift task review ID --help',
       'nomera-shift task question-read ID QUESTION_ID | question-resolve ID QUESTION_ID --text TEXT',
-      'nomera-shift request show --help', 'nomera-shift history [--task ID] [--after-seq N] [--limit N]', 'nomera-shift details show details:UUID [--offset N]',
+      'nomera-shift request show --help', 'nomera-shift history [--task ID]', 'nomera-shift details show details:UUID [--offset N]',
       'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] [--limit N] | show MESSAGE_ID',
       'nomera-shift deployment list | show ID | verify ID | compare ID',
-      'nomera-shift command check REF [--resource ID]', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift knowledge | ai --help', 'nomera-shift demo'],
+      'nomera-shift command check REF [--resource ID]', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
     globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID',
   };
 }
@@ -894,7 +894,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
           (positional[2] === undefined || positional[2] === 'help'))));
     if (!helpOnly && flags.project !== undefined &&
         !(positional[0] === 'task' && TASK_AUTHOR_ACTIONS.has(positional[1]))) required(flags, 'project');
-    if (['ai', 'knowledge'].includes(positional[0])) {
+    if (['ai', 'knowledge', 'handoff', 'directive'].includes(positional[0])) {
       const { invoke, help } = await import('./workers/gateway.mjs');
       const [scope, action] = positional;
       if (flags.help || !action || action === 'help') return finishOutput(help(scope));
@@ -959,7 +959,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     if (flags.help && positional[0] === 'brief') return finishOutput({
       ok: true, usage: 'nomera-shift brief [--task ID | --role ID | --me | --takeovers] [--offset N --snapshot HASH]',
       identity: 'Use --agent-id UUID --agent NAME for personal work and takeover advice.',
-      result: 'Project goal/currentPriority null means unset. Follow detail via details show, or brief --task ID. No claim or process inspection.',
+      result: 'Project goal/currentPriority null means unset. Follow detail via details show, or brief --task ID. If nextUpdate.noteOffset is zero, the first detail page starts with lastNote. Notes do not replace the plan. No claim or process inspection.',
     });
     if (flags.help && positional[0] === 'task' && TASK_AUTHOR_ACTIONS.has(positional[1])) {
       const operation = positional[1];
@@ -2067,7 +2067,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     if (action === 'next') {
       const filters = optionalValues(flags, { role: 'role', resource: 'resource', skip: 'skip' });
       const advice = actor ? store.nextTask({ ...filters, actor, personal: true, includeExpired: true,
-        focusTaskIds: profile.policy?.focusTaskIds }) : { task: store.nextTask(filters) };
+        focusTaskIds: profile.policy?.focusTaskIds }) : (store.directives ? store.nextTask(filters, true) : { task: store.nextTask(filters) });
       return finishStoreRead({ ok: true, ...advice, ...(!advice.task &&
         { reason: 'No eligible task matches the filters and assignment policy.' }) }, { includeAcceptance: true });
     }
@@ -2090,7 +2090,17 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     const fencedWrite = flags.revision !== undefined && flags.assignment !== undefined &&
       ['renew', 'finish', 'bind-resource', 'review', 'author-accept'].includes(action);
     const readTask = () => (revisionSupplied || fencedWrite) ? null : store.getTask(id);
-    if (action === 'show') return finishStoreRead({ ok: true, task: store.getTask(id) }, { includeAcceptance: true });
+    if (action === 'show') {
+      const { addresses, notice } = await import('./workers/addresses.mjs');
+      const { taskNotice } = await import('./workers/directive-view.mjs');
+      const task = store.readSnapshot(() => {
+        const current = store.getTask(id);
+        const incoming = notice(addresses(store.handoffs()).get(id), id, current.assignment?.id);
+        const info = store.directives && taskNotice(store.directives(), actor, current);
+        return { ...current, ...(incoming && { addressed: incoming }), ...(info && { directives: info }) };
+      });
+      return finishStoreRead({ ok: true, task }, { includeAcceptance: true });
+    }
     if (action === 'verify') {
       const task = store.getTask(id);
       const input = {

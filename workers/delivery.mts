@@ -55,18 +55,19 @@ function receipt(p: Profile, r: Run, op: string) {
 function release(p: Profile, r: Run) {
   const t = task(p, r.task)
   const held = own(p, r, t)
-  if (held)
-    native(
+  if (!held) return false
+  const outcome = native(
       p,
       (s) =>
         s.releaseTask(
           t.id,
           { reason: 'Worker step ended', nextAction: t.nextAction || 'Review advisory result ' + r.id },
           fence(r, t, 'release'),
+          {includeOutcome: true},
         ),
       true,
     )
-  return held
+  return !outcome.replayed
 }
 
 // A cleanup failure must leave the obligation durable without stopping unrelated work.

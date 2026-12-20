@@ -334,8 +334,11 @@ function bootstrap(profile, directory, required, context) {
     makeRoom(snapshot, DETAIL_METADATA_BUDGET, context);
 }
 
-function admit(lease, profile, directory, required, context) {
-  const ledger = currentLedger(lease, profile, directory, context);
+function admit(lease, profile, directory, required, context, batch) {
+  // A foreign file may arrive in the same directory clock tick as the
+  // previous publication. Check the actual inventory under the lease for
+  // an atomic set. Ordinary single-file publications retain the fast path.
+  const ledger = batch ? null : currentLedger(lease, profile, directory, context);
   if (ledger && ledger.bytes + required <= MAX_DETAIL_BYTES)
     return { ...ledger, epoch: lease.advance(), recordable: true };
 
@@ -373,7 +376,7 @@ export function writeRetainedDetails(profile, records, { operationContext } = {}
   const written = [], staged = [];
   let failure;
   try {
-    const state = admit(lease, profile, directory, required, context);
+    const state = admit(lease, profile, directory, required, context, batch);
     const identities = noSymlinkPath(profile.root, directory, {}, runtime);
     for (const item of prepared) {
       // Remember the temporary file's identity before rename. Even a failed

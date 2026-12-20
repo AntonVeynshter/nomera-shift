@@ -1,9 +1,24 @@
 import { z } from 'zod';
 import { admin, bytes, check, digest, guard, integer, reason } from './core.mjs';
 import { knowledge } from './knowledge.mjs';
-import { index, watch, stop } from './indexer.mjs';
+import { index, watch, stop, diagnose } from './indexer.mjs';
 const actions = {
-    knowledge: ['init', 'index', 'watch', 'stop', 'put', 'show', 'history', 'sources', 'search', 'withdraw'],
+    directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show'],
+    handoff: ['publish', 'replace', 'withdraw', 'read', 'link', 'inbox', 'outbox', 'show'],
+    knowledge: [
+        'init',
+        'index',
+        'hints',
+        'diagnose',
+        'watch',
+        'stop',
+        'put',
+        'show',
+        'history',
+        'sources',
+        'search',
+        'withdraw',
+    ],
     ai: [
         'configure',
         'provider',
@@ -25,7 +40,7 @@ const actions = {
         'resolve',
     ],
 };
-const group = z.enum(['knowledge', 'ai']);
+const group = z.enum(['knowledge', 'ai', 'handoff', 'directive']);
 const input = z.strictObject({
     action: z.string().min(1).max(32),
     input: z.string().max(60000).optional(),
@@ -36,7 +51,11 @@ const input = z.strictObject({
         .optional(),
 });
 const readable = new Set([
+    'list',
     'show',
+    'hints',
+    'inbox',
+    'outbox',
     'history',
     'sources',
     'search',
@@ -79,8 +98,16 @@ export async function invoke(p, actor, scope, args, fits, mcp = false) {
         const data = encoded ? JSON.parse(encoded) : {};
         guard({ actor, data });
         let result;
-        if (key === 'knowledge') {
-            if (action === 'index') {
+        if (key === 'directive')
+            result = (await import('./directives.mjs')).directive(p, actor, action, data);
+        else if (key === 'handoff')
+            result = (await import('./handoff.mjs')).handoff(p, actor, action, data);
+        else if (key === 'knowledge') {
+            if (action === 'diagnose') {
+                admin(actor);
+                result = diagnose(p, data);
+            }
+            else if (action === 'index') {
                 admin(actor);
                 result = index(p);
             }
@@ -148,5 +175,20 @@ export const toolsForCaller = () => Object.entries(actions).map(([name, ops]) =>
 export const help = (scope) => ({
     ok: true,
     actions: actions[group.parse(scope)],
+    ...(scope === 'directive' && {
+        publish: 'Use {id, request, scope, effect: stop or notice, text, expiresAt?}. Times use UTC with milliseconds.',
+        update: 'Replace with {id, request, previous, effect, text, expiresAt?}. Revoke with {id, request, previous, reason}. Previous is the current version.',
+        reads: 'List current heads or history with optional id, task, me, role, resource, after and limit. Show takes id. See docs/directives.md.',
+    }),
+    ...(scope === 'handoff' && {
+        readViews: 'inbox or outbox {task, history?, after?, limit?}, show {seq}.',
+        writes: 'Use {task, revision, generation, assignment, request, data}. Copy assignmentId from brief, including null. Reuse an identical request on retry.',
+        publish: 'Source task. Use data {to: [taskId], result, next, evidence?, artifacts?, commit?, sha256?, version?, durable?}.',
+        update: 'Source task. Replace uses previous plus a new report without to. Withdraw uses previous and reason.',
+        receipt: 'Recipient task. Optional read uses previous. Link uses previous and proof, the native event sequence for observed work. See docs/handoffs.md.',
+    }),
+    ...(scope === 'knowledge' && {
+        hints: 'Use {task} for brief suggestions. Operator diagnose accepts {task?, after?} and returns safe references and reason codes.',
+    }),
     input: '--input JSON --agent-id UUID --project PATH. Follow nextOffset using --offset N --snapshot HASH.',
 });

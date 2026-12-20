@@ -69,6 +69,13 @@ type Receipt = {
 export interface Store {
   getRequestEvidence(id: string): { receipt?: { result: Receipt }; committed?: Receipt }
   getTask(id: string): Task
+  readSnapshot<T>(read: () => T): T
+  directives(history?: boolean): import('./directive-view.mjs').Current[]
+  recordDirective(input: object, actor: Actor): { seq: number; version: number; replayed: boolean }
+  handoffs(): import('./addresses.mjs').Delivery[]
+  recordHandoff(id: string, input: object, ctx: object, options: {includeOutcome: true}): {
+    result: {eventSeq: number; revision: number}; replayed: boolean
+  }
   getRoleContext(ids: string[]): { rolePolicy: { header: unknown; roles: Role[] }; tasks: Task[] }
   events(input: { afterSeq?: number; beforeSeq?: number | null; taskId?: string; limit: number }): {
     items: NativeEvent[]
@@ -76,7 +83,7 @@ export interface Store {
     hasMore: boolean
   }
   claimTask(id: string, input: object, ctx: object): unknown
-  releaseTask(id: string, input: object, ctx: object): unknown
+  releaseTask(id: string, input: object, ctx: object, options: {includeOutcome: true}): {replayed: boolean}
   createTask(input: object, ctx: object): unknown
   commentTask(id: string, input: object, ctx: object): unknown
   close(): void
@@ -102,6 +109,10 @@ export const label = z
   .min(1)
   .max(200)
   .regex(/^[^\p{Cc}]+$/u)
+// Native task identities are exact keys, not display labels. Refuse unsupported
+// keys explicitly instead of normalizing a different legitimate recipient.
+export const taskKey = z.string().min(1).max(200).regex(/^[^\p{Cc}]+$/u)
+  .refine((value) => value.trim().length > 0)
 export const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/)
 export const text = z.string().trim().min(1).max(4000)
 export const integer = (max: number, min = 0) => z.number().int().min(min).max(max)
@@ -124,17 +135,21 @@ export function admin(actor: Actor) {
   check(process.env.SHIFT_WORKER_ADMIN === actor.sessionUuid, 'OWNER_LAUNCH_REQUIRED')
 }
 export const reload = (p: Profile) => loadProject(p.root, { purpose: 'task', capability: 'task' })
-export function native<T>(p: Profile, fn: (s: Store) => T, write = false): T {
+export function native<T>(p: Profile, fn: (s: Store) => T, write = false, addressed = false): T {
   const store = openStore({
     ...taskStoreOptions(p),
     readOnly: !write,
     initialize: false,
     rolePolicies: Object.fromEntries((p.roles ?? []).map((r) => [r.id, r])),
-    authorize: (arg: { action: string }) =>
-      ['claim', 'release', 'comment', 'create'].includes(arg.action) && authorizeTaskOperation(p, arg),
+    authorize: (arg: { action: string; actor?: Actor }) =>
+      arg.action === 'directive' ? addressed && !!arg.actor &&
+        (process.env.SHIFT_WORKER_ADMIN === arg.actor.sessionUuid ||
+          authorizeTaskOperation(p, { ...arg, action: 'reassign' })) :
+      (addressed ? ['handoff', 'comment', 'reassign'] : ['claim', 'release', 'comment', 'create'])
+        .includes(arg.action) && authorizeTaskOperation(p, arg),
   })
   try {
-    return fn(store)
+    return write ? fn(store) : store.readSnapshot(() => fn(store))
   } finally {
     store.close()
   }

@@ -16,9 +16,10 @@ export function prior(p, q, files = []) {
     try {
         if (!row(db, "SELECT 1 FROM sqlite_schema WHERE name='knowledge_current'"))
             return [];
-        return search(db, p, { q, limit: 12 }, undefined, files)
-            .filter((x) => !['task', 'history', 'comment'].includes(x.category))
-            .slice(0, 4);
+        return (search(db, p, { q, limit: 12 }, undefined, files)
+            // A durable handoff is already supplied by incoming with task, evidence and role checks.
+            .filter((x) => !['task', 'history', 'comment', 'handoff'].includes(x.category))
+            .slice(0, 4));
     }
     finally {
         db.close();
@@ -115,6 +116,26 @@ function view(t) {
         notes: t.comments?.slice(-8).map((c) => ({ text: c.text, kind: c.kind, resolution: c.resolution })),
     };
 }
+function incoming(p, taskId, b) {
+    if (!b.sources.includes('task') || !b.sources.includes('evidence'))
+        return [];
+    return native(p, (store) => store
+        .handoffs()
+        .filter((d) => d.state === 'current' &&
+        d.edition.to.includes(taskId) &&
+        (!b.taskRoles.length || b.taskRoles.includes(store.getTask(d.source).role ?? '')))
+        .map((d) => ({
+        seq: d.seq,
+        source: d.source,
+        result: d.edition.result,
+        next: d.edition.next,
+        evidence: d.edition.evidence,
+        artifacts: d.edition.artifacts,
+        version: d.edition.version,
+        commit: d.edition.commit,
+        sha256: d.edition.sha256,
+    })));
+}
 export function prompt(p, c, b, m, r) {
     const role = roles(p).find((x) => x.id === b.role);
     check(role, 'ROLE_NOT_FOUND');
@@ -134,6 +155,11 @@ export function prompt(p, c, b, m, r) {
         add('task', view(t));
         if (correction)
             add('correction', view(correction));
+    }
+    const addressed = incoming(p, t.id, b);
+    if (addressed.length) {
+        // Refuse to silently reason over an incomplete set. Existing context budgets still apply.
+        add('handoffs', addressed);
     }
     if (b.sources.includes('brief')) {
         // A native brief may include notes, task facts and knowledge. Do not widen a narrow grant.
@@ -252,11 +278,14 @@ export function prompt(p, c, b, m, r) {
     check(size <= b.context, 'CONTEXT_TOO_LARGE');
     const inputs = {
         files,
+        addresses: addressed.length ? digest(addressed) : undefined,
         correctionRevision: correction?.revision,
         digest: digest([data, system, pictures.map((x) => sha(x.data))]),
     };
     if (ck.inputs)
-        check(digest(ck.inputs.files) === digest(files) && ck.inputs.correctionRevision === inputs.correctionRevision, 'STALE_INPUT');
+        check(ck.inputs.addresses === inputs.addresses &&
+            digest(ck.inputs.files) === digest(files) &&
+            ck.inputs.correctionRevision === inputs.correctionRevision, 'STALE_INPUT');
     return { ctx, size, task: t, digest: inputs.digest, inputs };
 }
 export function verifyInputs(p, r, b) {
@@ -265,6 +294,8 @@ export function verifyInputs(p, r, b) {
     check(reviewed || (!b.files.length && !r.checkTask), 'INPUT_PROOF_REQUIRED');
     if (!reviewed)
         return;
+    const addressed = incoming(p, r.task, b);
+    check(reviewed.addresses === (addressed.length ? digest(addressed) : undefined), 'STALE_INPUT');
     if (r.checkTask)
         check(task(p, r.checkTask).revision === reviewed.correctionRevision, 'STALE_CORRECTION');
     check(reviewed.files.length === b.files.length, 'STALE_INPUT');

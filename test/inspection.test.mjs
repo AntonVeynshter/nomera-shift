@@ -1838,3 +1838,34 @@ test('RV-4 two concurrent callers receive four independent readable files', asyn
   assert.equal(new Set(refs).size, 4);
   assert.deepEqual(fs.readdirSync(dir).sort(), refs.map(k => k.slice(8) + '.json').sort());
 });
+
+for (const read of [readChanges, readBlockers]) {
+  test('RV-4 ' + read.name + ' detects an obstruction within one directory clock tick', t => {
+    const { dir, call, verify, recover } = splitDetails(t, read);
+    const refs = verify(call());
+    const sizes = keys => keys.map(k => fs.statSync(path.join(dir, k.slice(8) + '.json')).size);
+    const bytes = sizes(refs);
+    const next = verify(call());
+    assert.deepEqual(sizes(next), bytes, 'Calibration must be stable for the same two records.');
+    const baseline = fs.lstatSync(dir, { bigint: true });
+    const uuid = '0'.repeat(36), temporary = path.join(dir, '.' + uuid + '.json.' + uuid + '.tmp');
+    const overhead = Buffer.byteLength(JSON.stringify({ pid: process.pid, temporary, createdAt: new Date().toISOString() }) + '\n');
+    const fd = fs.openSync(path.join(dir, 'held.bin'), 'wx');
+    try { fs.ftruncateSync(fd, MAX_DETAIL_BYTES - DETAIL_METADATA_BUDGET - bytes[0] - bytes[1] - overhead + 1); }
+    finally { fs.closeSync(fd); }
+    // Only the directory clock stands still. File sizes, writes and locking are real.
+    const stat = fs.lstatSync, before = fs.readdirSync(dir).sort();
+    const hook = t.mock.method(fs, 'lstatSync', (file, options) => {
+      const current = stat(file, options);
+      if (file === dir && options?.bigint) {
+        current.mtimeNs = baseline.mtimeNs;
+        current.ctimeNs = baseline.ctimeNs;
+      }
+      return current;
+    });
+    try { assert.throws(call, { code: 'DETAIL_QUOTA_EXCEEDED' }); }
+    finally { hook.mock.restore(); }
+    assert.deepEqual(fs.readdirSync(dir).sort(), before);
+    [...refs, ...next].forEach(recover);
+  });
+}

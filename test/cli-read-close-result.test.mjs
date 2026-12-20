@@ -67,7 +67,7 @@ async function call(f, args, { failClose = true } = {}) {
         method, (...operands) => {
           try {
             const value = Reflect.apply(actual[method], actual, operands);
-            seen.reads.push({ method, value: structuredClone(value) });
+            seen.reads.push({ method, operands: structuredClone(operands), value: structuredClone(value) });
             return value;
           } catch (error) {
             seen.reads.push({ method, errorCode: error.code });
@@ -109,11 +109,22 @@ const reads = [
   { name: 'large history page', args: () => ['history', '--limit', '10'], method: 'events', history: true },
 ];
 
+// Anonymous CLI requests advice and the card in a single native read.
+// These fixtures have no directives. Assert the exact wrapper before
+// comparing every field of the returned card, including a null selection.
+function capturedRead(read) {
+  if (read.method !== 'nextTask') return read;
+  assert.equal(read.operands.length, 2);
+  assert.equal(read.operands[1], true);
+  assert.deepEqual(read.value, { task: read.value.task });
+  return { ...read, value: read.value.task };
+}
+
 for (const command of reads) {
   test(command.name + ' retains its actual completed read when Store close fails', async t => {
     const f = fixture(t, command), before = authority(f);
     const result = await call(f, command.args(f));
-    const known = result.seen.reads[0];
+    const known = capturedRead(result.seen.reads[0]);
     assert.equal(known.method, command.method);
     assert.equal(result.exitCode, 1);
     assert.equal(result.reply.ok, false);
@@ -159,7 +170,7 @@ test('ordinary successful reads retain their existing result and close once', as
     assert.equal(result.reply.ok, true);
     assert.equal(Object.hasOwn(result.reply, 'cleanupFailed'), false);
     assert.equal(Object.hasOwn(result.reply, 'error'), false);
-    const known = result.seen.reads[0].value;
+    const known = capturedRead(result.seen.reads[0]).value;
     if (command.method === 'events') assert.deepEqual(result.reply.items, known.items);
     else if (known === null) assert.equal(result.reply.task, null);
     else assert.deepEqual(retained(f, result.reply).task, known);

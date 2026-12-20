@@ -69,5 +69,6 @@ export function nextUpdate(task, previous) {
     text = comment?.text;
   }
   return { source, at, order: update.order === 'unknown' ? 'unknown' : 'newer',
+    ...(source === 'note' && text && { see: 'brief --task ID' }),
     excerpt: excerpt(text), warning: 'Check the update before repeating work.' };
 }

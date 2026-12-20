@@ -200,6 +200,7 @@ export function formatTaskReceipt(value, { receipt, committed, ...options } = {}
   retained = { ok: value.ok !== false, ...facts, committed: true,
     ...(Object.hasOwn(value, 'replayed') ? { replayed: value.replayed } : {}),
     ...(value.kind ? { kind: value.kind } : {}),
+    ...(value.directives && { directives: { stopped: value.directives.stopped, see: 'brief --task' } }),
     ...(projected.error ? { error: { ...projected.error,
       ...(committed ? { details: committed } : {}) } } : {}),
     ...Object.fromEntries(['cleanupFailed', 'observationOnly', 'runId', 'runState', 'runnerState',

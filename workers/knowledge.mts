@@ -1,3 +1,4 @@
+import { nominal } from './inflection.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { hashConfinedArtifact } from '../artifacts.mjs'
@@ -18,6 +19,7 @@ import {
   row,
   rows,
   task,
+  taskKey,
   text,
   type Actor,
   type DB,
@@ -57,7 +59,7 @@ export const entry = z.strictObject({
   details: z.string().max(64000).default(''),
   category: label,
   source: label,
-  tasks: refs,
+  tasks: z.array(taskKey).max(64).default([]),
   files: refs,
   artifacts: refs,
   evidence: refs,
@@ -246,7 +248,7 @@ export function content(d: RecordData, patch: Partial<Entry>) {
 }
 const query = z.strictObject({
   q: z.string().max(4096).default(''),
-  task: label.optional(),
+  task: taskKey.optional(),
   version: label.optional(),
   category: label.optional(),
   related: label.optional(),
@@ -304,7 +306,13 @@ function solutionProof(db: DB, p: Profile, root: string) {
     ),
   }
 }
-function proofMatches(db: DB, p: Profile, d: RecordData) {
+function proofMatches(db: DB, p: Profile, d: RecordData, currentDeliveries?: () => Set<string>) {
+  if (d.origin === 'history' && d.category === 'handoff') {
+    if (currentDeliveries) return currentDeliveries().has(d.source)
+    return native(p, (store) =>
+      store.handoffs().some((x) => 'event:' + x.seq === d.source && x.state === 'current'),
+    )
+  }
   if (d.origin !== 'worker' || d.category !== 'solution') return true
   const proof = d.tasks[0] && solutionProof(db, p, d.tasks[0])
   return !!proof && digest([d.tasks, d.evidence]) === digest([proof.tasks, proof.evidence])
@@ -350,12 +358,18 @@ export function refreshSolutions(db: DB, p: Profile, changed: Set<string>) {
   }
   return count
 }
-export function usable(db: DB, p: Profile, d: RecordData, allowFiles: boolean | string[] = true) {
+export function usable(
+  db: DB,
+  p: Profile,
+  d: RecordData,
+  allowFiles: boolean | string[] = true,
+  currentDeliveries?: () => Set<string>,
+) {
   if (
     !live(d) ||
     (d.origin === 'file' && allowFiles !== true && (!allowFiles || !allowFiles.includes(d.source))) ||
     !validFile(p, d) ||
-    !proofMatches(db, p, d)
+    !proofMatches(db, p, d, currentDeliveries)
   )
     return false
   try {
@@ -401,6 +415,7 @@ export function search(
 ) {
   const f = query.parse(request),
     words = terms(f.q).slice(0, 32)
+  const stems = [...new Set(words.map(nominal).filter((s): s is string => !!s))]
   if (!words.length && f.q.trim()) return []
   const args: string[] = [],
     clauses: string[] = []
@@ -434,55 +449,88 @@ export function search(
       ? ' ORDER BY bm25(knowledge_search,8,4,1,6)'
       : " ORDER BY json_extract(v.doc,'$.at') DESC") +
     ',c.k LIMIT 128 OFFSET ?'
-  const ranked: { d: RecordData; score: number }[] = []
-  for (let offset = 0; ; offset += 128) {
-    const hits = rows<Stored>(db, sql, ...args, offset)
-    ranked.push(
-      ...hits.flatMap((r, i) => {
-        const d = JSON.parse(r.doc) as RecordData
-        if (
-          !usable(db, p, d, allowFiles) ||
-          (excludeTask && ['history', 'task'].includes(d.origin) && d.tasks.includes(excludeTask))
-        )
-          return []
-        const hay = [
-          d.title,
-          d.summary,
-          d.details,
-          d.id,
-          d.source,
-          d.claim,
-          d.topic,
-          d.commit,
-          d.version,
-          ...d.tasks,
-          ...d.files,
-        ]
-          .join(' ')
-          .normalize('NFKC')
-          .toLowerCase()
-        const matches = words.filter((w) => hay.includes(w))
-        if (
-          excludeTask &&
-          words.length &&
-          !matches.some((w) => w.length >= 4 || /\d/.test(w) || /[^\x00-\x7F]/.test(w))
-        )
-          return []
-        if (excludeTask && d.category === 'history') return []
-        const score =
-          matches.length * 6 +
-          { owner: 16, confirmed: 10, observed: 2, hypothesis: 0 }[d.confidence] +
-          (f.applies && d.applies === f.applies ? 4 : 0) +
-          (d.category === 'solution' ? 2 : 0) +
-          1 / (1 + Math.max(0, Date.now() - Date.parse(d.at)) / 86400000) -
-          Math.min(i + offset, 128) / 64
-        return [{ d, score }]
-      }),
-    )
-    if (hits.length < 128 || ranked.length >= f.limit) break
+  // Recheck the journal once per search, without retaining anything between requests.
+  let liveSources: Set<string> | undefined
+  const currentDeliveries = () =>
+    (liveSources ??= native(
+      p,
+      (store) =>
+        new Set(
+          store
+            .handoffs()
+            .filter((d) => d.state === 'current')
+            .map((d) => 'event:' + d.seq),
+        ),
+    ))
+  const ranked: { d: RecordData; score: number; exact: number }[] = []
+  // A separate fallback protects exact hits from being displaced by a large prefix set.
+  for (const expand of stems.length ? [false, true] : [false]) {
+    if (expand) {
+      if (ranked.length >= f.limit) break
+      args[0] = '(' + stems.map((s) => '"' + s + '"*').join(' OR ') + ') NOT (' + args[0] + ')'
+    }
+    for (let offset = 0; ; offset += 128) {
+      const hits = rows<Stored>(db, sql, ...args, offset)
+      ranked.push(
+        ...hits.flatMap((r, i) => {
+          const d = JSON.parse(r.doc) as RecordData
+          if (
+            !usable(db, p, d, allowFiles, currentDeliveries) ||
+            (excludeTask && ['history', 'task'].includes(d.origin) && d.tasks.includes(excludeTask))
+          )
+            return []
+          const hay = [
+            d.title,
+            d.summary,
+            d.details,
+            d.id,
+            d.source,
+            d.claim,
+            d.topic,
+            d.commit,
+            d.version,
+            ...d.tasks,
+            ...d.files,
+            ...d.related,
+            ...d.artifacts,
+            ...d.evidence,
+            d.category,
+            d.applies,
+          ]
+            .join(' ')
+            .normalize('NFKC')
+            .toLowerCase()
+          const tokens = stems.length ? new Set(terms(hay)) : undefined
+          const inflected = expand ? new Set([...tokens!].map(nominal)) : undefined
+          const matches = words.filter((w) => {
+            if (!tokens) return hay.includes(w)
+            if (tokens.has(w)) return true
+            const stem = nominal(w)
+            return !!stem && !!inflected?.has(stem)
+          })
+          if (expand && !matches.length) return []
+          if (
+            excludeTask &&
+            words.length &&
+            !matches.some((w) => w.length >= 4 || /\d/.test(w) || /[^\x00-\x7F]/.test(w))
+          )
+            return []
+          if (excludeTask && d.category === 'history') return []
+          const score =
+            matches.length * 6 +
+            { owner: 16, confirmed: 10, observed: 2, hypothesis: 0 }[d.confidence] +
+            (f.applies && d.applies === f.applies ? 4 : 0) +
+            (d.category === 'solution' ? 2 : 0) +
+            1 / (1 + Math.max(0, Date.now() - Date.parse(d.at)) / 86400000) -
+            Math.min(i + offset, 128) / 64
+          return [{ d, score, exact: Number(!expand) }]
+        }),
+      )
+      if (hits.length < 128 || ranked.length >= f.limit) break
+    }
   }
   return ranked
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.exact - a.exact || b.score - a.score)
     .slice(0, f.limit)
     .map(({ d }) => ({
       id: d.id,
@@ -509,22 +557,42 @@ export function suggestions(p: Profile, t: Task) {
         ' ',
       ),
     )
-    const q = terms([t.title, t.blocker].filter(Boolean).join(' '))
-      .filter((x) => x.length > 2 && !stop.has(x))
-      .join(' ')
+    // Keep title terms first, within the same limits as an explicit search.
+    // A long plan must not turn a valid title hit into a swallowed parse error.
+    const words: string[] = []
+    let q = ''
+    for (const word of terms([t.title, t.blocker, t.nextAction].filter(Boolean).join(' '))) {
+      if ((word.length <= 2 && !/^f\d$/.test(word)) || stop.has(word)) continue
+      if (words.length === 32) break
+      const next = q ? q + ' ' + word : word
+      if (next.length > 4096) continue
+      words.push(word)
+      q = next
+    }
     if (!q) return []
     const list = search(db, p, { q, limit: opt.limit }, t.id)
     const max = Math.min(8192, opt.briefTokens * 3)
     const output: object[] = []
     for (const hit of list) {
-      const summary = hit.summary.slice(0, Math.floor(max / list.length / 2))
       const item = {
         id: hit.id,
-        summary,
+        summary: '',
         confidence: hit.confidence,
         ...(hit.conflicts.length ? { conflict: true } : {}),
       }
-      if (bytes([...output, item]) <= max) output.push(item)
+      if (bytes([...output, item]) > max) continue
+      // JSON escaping and UTF-8 bytes, not UTF-16 length, define the budget.
+      // Code-point slicing also avoids a dangling surrogate in the short hint.
+      const chars = Array.from(hit.summary)
+      let low = 0, high = Math.min(chars.length, Math.floor(max / list.length / 2))
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2)
+        item.summary = chars.slice(0, middle).join('')
+        if (bytes([...output, item]) <= max) low = middle
+        else high = middle - 1
+      }
+      item.summary = chars.slice(0, low).join('')
+      output.push(item)
     }
     return output
   } catch {
@@ -544,6 +612,10 @@ export function knowledge(p: Profile, actor: Actor, action: string, input: unkno
       check(false, 'ENTRY_NOT_FOUND')
     }
     if (action === 'init') return { categories }
+    if (action === 'hints') {
+      const arg = z.strictObject({ task: taskKey }).parse(input)
+      return { items: suggestions(p, task(p, arg.task)) }
+    }
     if (action === 'search') return { items: search(db, p, input) }
     if (action === 'put' || action === 'withdraw') {
       const arg = z
@@ -636,8 +708,7 @@ export function knowledge(p: Profile, actor: Actor, action: string, input: unkno
   }
 }
 
-export function enrich(p: Profile, t: Task, base: object, fits: (v: object) => boolean) {
-  const hints = suggestions(p, t)
+export function enrich(hints: object[], base: object, fits: (v: object) => boolean) {
   for (const size of [Infinity, 128, 64, 32]) {
     if (!hints.length) return base
     const compact = hints.map((h) => {
@@ -645,7 +716,8 @@ export function enrich(p: Profile, t: Task, base: object, fits: (v: object) => b
       return { ...item, summary: item.summary.slice(0, size) }
     })
     while (compact.length >= Math.min(3, hints.length) || (size === 32 && compact.length > 0)) {
-      const value = { ...base, knowledge: compact }
+      const { knowledgeRef, ...rest } = base as { knowledgeRef?: object }
+      const value = { ...rest, knowledge: compact, ...(compact.length < hints.length && { knowledgeRef }) }
       if (fits(value)) return value
       compact.pop()
     }

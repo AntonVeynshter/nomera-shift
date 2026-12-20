@@ -17,6 +17,9 @@ export async function fixture(t: TestContext) {
   const root = join(parent, 'project')
   const owner = actor(),
     env = ['SHIFT_WORKER_ADMIN', 'SHIFT_EXTENSIONS', 'SHIFT_WORKER_POLICY', 'SHIFT_AI_KEY_SAMPLE']
+  // Node runs after hooks in registration order. Release SQLite handles before
+  // removing the project so that Windows can delete the database as well.
+  const beforeCleanup = new Set<() => void>()
   const prior = env.map((k) => process.env[k])
   process.env.SHIFT_WORKER_ADMIN = owner.sessionUuid
   process.env.SHIFT_EXTENSIONS = '1'
@@ -26,6 +29,7 @@ export async function fixture(t: TestContext) {
       if (prior[i] === undefined) delete process.env[k]
       else process.env[k] = prior[i]
     })
+    for (const close of beforeCleanup) close()
     rmSync(parent, { recursive: true, force: true })
   })
   const cli = async (args: string[], as = owner) => {
@@ -86,5 +90,5 @@ export async function fixture(t: TestContext) {
       return JSON.parse(content[0]!.text)
     }
   }
-  return { owner, root, parent, config, update, call, cli, add, mcp }
+  return { beforeCleanup, owner, root, parent, config, update, call, cli, add, mcp }
 }

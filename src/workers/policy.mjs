@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { z } from 'zod';
-import { check, digest, guard, id, integer, label, roles, text } from './core.mjs';
+import { check, digest, guard, id, integer, label, roles, taskKey, text } from './core.mjs';
 const units = integer(1e12);
 export const budget = z.strictObject({
     day: units,
@@ -114,7 +114,7 @@ const policySchema = z.strictObject({
         .min(1)
         .max(64),
     authors: z
-        .array(z.strictObject({ task: label, family: id, revision: integer(1e9, 1) }))
+        .array(z.strictObject({ task: taskKey, family: id, revision: integer(1e9, 1) }))
         .max(500)
         .default([]),
     search: z.strictObject({ endpoint: url, keyEnv: key.optional(), fee: units }).optional(),

@@ -629,6 +629,17 @@ establish when its plan was written. Review the full progress and evidence.
 Updating the plan or explicitly confirming it with `task renew --next`
 clears the reminder. An automatic handoff preserves it.
 
+For a note update in a queue, changes, blockers or a task card, open the
+task brief. Read `lastNote` if present. If `nextUpdate.noteOffset` is zero,
+request `details show REF` once with the brief's own `detail` reference.
+The equivalent MCP details reader accepts the same reference. The first
+field in the retained JSON is the note with its author and time. The page
+may also contain the beginning of another field. Continue at `nextOffset`
+only if the note spans pages or you need the rest of the snapshot.
+A reference remains a historical observation even if a newer note arrives.
+Refresh the brief after expiry or when checking for newer instructions.
+A comment alone never changes the task plan or releases a stop.
+
 A rejection by the requirement owner archives the prior assignment
 separately from decision evidence. Incomplete historical attribution
 is reported as a gap.

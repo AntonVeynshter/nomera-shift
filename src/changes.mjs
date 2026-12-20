@@ -1,3 +1,4 @@
+import { addressedTo } from './workers/addresses.mjs';
 import { summarizeTask, shortenUtf8 } from './format.mjs';
 import { assignmentExpiryMs, assignmentTimeMs } from './roles.mjs';
 import { bounded, checkHistory, digest, inspect, ownership, pending, runInfo, stale, terminal, uuid } from './inspection.mjs';
@@ -62,7 +63,10 @@ function roleWindow(ctx, selected, after, through, start, events, previous) {
     ctx.tick();
     const block = pos === start ? events : eventBlock(ctx.store, pos, through);
     for (const e of block)
-      if (!hidden(e) && e.subjectKind !== 'role_policy') remaining.delete(e.taskId);
+      if (!hidden(e) && e.subjectKind !== 'role_policy') {
+        remaining.delete(e.taskId);
+        if (e.action === 'handoff') for (const id of e.details.address.to) remaining.delete(id);
+      }
   }
   const participants = digest(ids.filter(id => !remaining.has(id)));
   stale(!ctx.page || previous?.[1] === participants);
@@ -91,6 +95,8 @@ function change(e, card, note) {
     ...(e.subjectKind === 'role_policy' && {
       policyRevision: e.afterRevision, changedRoles: d.changedRoleIds, removedRoles: d.removedRoleIds,
     }),
+    ...(e.action === 'handoff' && { addressed: { kind: d.address.kind, previous: d.address.previous,
+      recipients: d.address.to.length, next: note(d.address.next), see: 'handoff show' } }),
     from: d.stateBefore, to: d.stateAfter, fields: d.changedFields,
     previousHolder: uuid(d.previousAssignment?.holder), handoff: checkpoint(d.previousAssignment, note),
     ...(((e.action === 'wait' && d.released === true && !d.previousAssignment)
@@ -193,15 +199,16 @@ function group(events, view, input, actor, store, through) {
   for (const e of events) {
     const d = e.details ?? {};
     if (hidden(e)) { suppressed++; continue; }
-    if (input.task && input.task !== e.taskId) continue;
+    const recipient = addressedTo(e, input, view.byId, actor);
+    if (!recipient && input.task && input.task !== e.taskId) continue;
     if (input.role) {
       // Policy events have no task. The journal identifies affected roles
       // even when a role has since been removed from the current registry.
       if (e.subjectKind === 'role_policy') {
         if (!d.changedRoleIds?.includes(input.role) && !d.removedRoleIds?.includes(input.role)) continue;
-      } else if (input.role !== view.byId.get(e.taskId)?.role) continue;
+      } else if (!recipient && input.role !== view.byId.get(e.taskId)?.role) continue;
     }
-    if (input.me && ![uuid(e.actor), uuid(d.previousAssignment?.holder), recipients.get(e),
+    if (!recipient && input.me && ![uuid(e.actor), uuid(d.previousAssignment?.holder), recipients.get(e),
       holder(e, d.assignmentBefore), holder(e, d.assignmentAfter)].includes(uuid(actor))) continue;
     const id = e.taskId ?? null;
     if (!groups.has(id)) groups.set(id, []);
@@ -274,7 +281,7 @@ export function projectChanges(ctx) {
     const claimed = Date.parse(t.assignment.claimedAt);
     return !Number.isFinite(claimed) || claimed <= watermark;
   }).sort(view.order) : [];
-  const snapshot = digest(['assignment-positions', events, rows.map(group => group.map(e => e.seq)),
+  const snapshot = digest(['assignment-positions', view.orders, events, rows.map(group => group.map(e => e.seq)),
     slots.map(t => [t.id, t.assignmentGeneration, t.assignment?.id, uuid(t.assignment?.holder)])]);
   stale(!page?.snapshot || page.snapshot === snapshot);
   const resume = page?.offset ?? 0;
@@ -292,7 +299,7 @@ export function projectChanges(ctx) {
         (!terminal(t) && expiry >= since && expiry <= watermark);
     if (show) observations.push(i);
   }
-  const header = { ok: true, ...(initial && { baseline: 'Earlier history not scanned. Save point for --after.' }),
+  const header = { ok: true, ...(view.directives && { directives: view.directives }), ...(initial && { baseline: 'Earlier history not scanned. Save point for --after.' }),
     after: initial ? undefined : after, through, scanned: limit ? [start + 1, stop] : undefined, suppressed,
     observedAt: view.observedAt, currentRisks: risks.length,
     coverage: 'Latest lease samples only. External activity/profile changes unknown.' +

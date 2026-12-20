@@ -227,7 +227,8 @@ function tracedOpenStore(options) {
       throw new Error('Only nextTask and close are admitted by this fixture.');
     };
   }
-  wrapped.nextTask = filters => {
+  wrapped.nextTask = (filters, advice) => {
+    assert.equal(advice, true, 'Keep a null selection and its directive advice in one read.');
     trace.nextCalls++;
     assert.equal(trace.nextCalls, 1);
     const expectedFilters = f.expectedCall.bound ? { ...f.expectedCall.filters,
@@ -236,9 +237,9 @@ function tracedOpenStore(options) {
     assert.deepEqual(filters, expectedFilters, 'Only a fixed caller may receive personal advice.');
     trace.filters = structuredClone(filters);
     trace.realNextCalls++;
-    const selected = store.nextTask(filters);
+    const selected = store.nextTask(filters, advice);
     // These are explicit wrapper faults, not evidence about JSON accessors.
-    if (f.fault?.kind === 'return') return f.fault.value;
+    if (f.fault?.kind === 'return') return { ...selected, task: f.fault.value };
     if (f.fault?.kind === 'throw') throw f.fault.error;
     return selected;
   };
@@ -883,7 +884,8 @@ for (const era of ['legacy', 'modern']) {
     });
     const pairB = task('paired-holder-b', { ...pairA, id: 'paired-holder-b',
       assignment: assignment(ACTOR, FUTURE, 'paired-b') });
-    // An unregistered role has no capacity policy; null is not an admitted registry capacity.
+    // Without a registry the role has no capacity limit. Once other roles
+    // are registered, this missing role is unavailable for new work.
     const unlimited = task('unlimited-free', { role: 'unlimited' });
     const freeA = task('unlimited-holder-a', {
       role: 'unlimited', state: 'in_progress', assignment: assignment(ACTOR, FUTURE, 'unlimited-a'), assignmentGeneration: 3,
@@ -892,11 +894,13 @@ for (const era of ['legacy', 'modern']) {
       role: 'unlimited', state: 'in_progress', assignment: assignment(OTHER_ACTOR, FUTURE, 'unlimited-b'), assignmentGeneration: 3,
     });
     const capacityTasks = [limitedHolder, pairA, pairB, freeA, freeB, limited, paired, unlimited];
+    await withTasks(f, capacityTasks, async () =>
+      assertSuccess(await query(session, { role: 'unlimited' }), unlimited));
     await withProfile(f, { ...f.profile, roles }, async () => {
       await withTasks(f, capacityTasks, async () => {
         assertSuccess(await query(session, { role: 'limited' }, { policies }), null);
         assertSuccess(await query(session, { role: 'paired' }, { policies }), paired);
-        assertSuccess(await query(session, { role: 'unlimited' }, { policies }), unlimited);
+        assertSuccess(await query(session, { role: 'unlimited' }, { policies }), null);
       });
       const distinctPair = capacityTasks.map(value => value.id === pairB.id
         ? { ...value, assignment: assignment(OTHER_ACTOR, FUTURE, 'paired-b-other') } : value);

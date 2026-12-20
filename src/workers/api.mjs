@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { admin, atomic, check, digest, execute, id, integer, label, native, now, row, rows, } from './core.mjs';
+import { admin, atomic, check, digest, execute, id, integer, label, taskKey, native, now, row, rows, } from './core.mjs';
 import { runtime, control } from './controls.mjs';
 import { checkpoint, prompt } from './context.mjs';
 import { baseline, decisions, enabled, enqueue, plan } from './events.mjs';
@@ -9,7 +9,7 @@ import { fingerprint, lookup, permission, policy, rule } from './policy.mjs';
 import { probe } from './providers.mjs';
 import { cleanupClaim } from './delivery.mjs';
 import { recover, serve, tick } from './runner.mjs';
-const operation = z.strictObject({ role: label, task: label, model: id.optional(), request: id.optional() });
+const operation = z.strictObject({ role: label, task: taskKey, model: id.optional(), request: id.optional() });
 const byRun = z.strictObject({ id: z.uuid() });
 const byRole = z.strictObject({ role: label });
 function configure(db, p, c, acknowledgement) {

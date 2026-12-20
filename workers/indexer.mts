@@ -79,92 +79,135 @@ function snapshot(t: Task): Draft {
 function cursor(db: DB) {
   return row<{ seq: number }>(db, "SELECT seq FROM knowledge_cursor WHERE name='history'")?.seq ?? 0
 }
+type Failure = { ref: string; code: string }
+function scan(p: Profile, before: number, selected?: string) {
+  const skipped: Failure[] = []
+  function skip(e: unknown, ref: string) {
+    skipped.push({ ref, code: reason(e) })
+  }
+  const page = native(p, (s) => s.events({ afterSeq: before, limit: 128, taskId: selected }))
+  const drafts: Draft[] = [],
+    changed = new Set<string>(selected ? [selected] : [])
+  const add = (draft: Draft) => {
+    try {
+      safe(p, draft)
+      drafts.push(draft)
+    } catch (e) {
+      skip(e, draft.item.id)
+    }
+  }
+  for (const ev of page.items) {
+    if (!ev.taskId) continue
+    changed.add(ev.taskId)
+    try {
+      const address =
+        ev.action === 'handoff' ? (ev.details.address as import('./addresses.mjs').Update) : null
+      const packet = address && 'result' in address && address.durable ? address : null
+      const details = JSON.stringify(address && !packet ? { kind: address.kind } : ev.details).slice(0, 64000)
+      add({
+        origin: 'history',
+        author: ev.actor.name,
+        item: entry.parse({
+          id: 'auto:event:' + ev.seq,
+          source: 'event:' + ev.seq,
+          title: ev.action + ' #' + ev.seq,
+          tasks: packet ? [ev.taskId, ...packet.to] : [ev.taskId],
+          summary: packet?.result ?? (ev.taskId + ' ' + ev.action + ' ' + ev.at).slice(0, 4000),
+          details,
+          category: packet ? 'handoff' : 'history',
+          confidence: 'observed',
+        }),
+      })
+    } catch (e) {
+      skip(e, 'auto:event:' + ev.seq)
+    }
+  }
+  const roots = new Set(changed)
+  native(p, (s) => {
+    for (const key of changed) {
+      const t = s.getTask(key)
+      if (!t) continue
+      if (t.source?.startsWith('worker-review:')) roots.add(t.source.slice('worker-review:'.length))
+      try {
+        add(snapshot(t))
+      } catch (e) {
+        skip(e, 'auto:task:' + digest(key))
+      }
+      for (const ev of page.items)
+        if (ev.taskId === key && ev.action === 'comment')
+          try {
+            const comment = t.comments?.find((x) => 'id' in x && x.id === ev.details.commentId)
+            if (!comment) continue
+            add({
+              origin: 'history',
+              author: ev.actor.name,
+              item: entry.parse({
+                id: 'auto:comment:' + ev.seq,
+                source: 'event:' + ev.seq,
+                title: 'Comment #' + ev.seq,
+                tasks: [key],
+                summary: comment.text.slice(0, 500),
+                details: comment.text.slice(0, 64000),
+                category: 'comment',
+                confidence: 'observed',
+              }),
+            })
+          } catch (e) {
+            skip(e, 'auto:comment:' + ev.seq)
+          }
+    }
+  })
+  return { page, drafts, roots, skipped }
+}
+
+// Read-only reproduction also covers older indexes that kept counts alone.
+// The reference is an event sequence or a digest, never the source text or path.
+export function diagnose(p: Profile, input: unknown) {
+  options(p)
+  const q = z
+    .strictObject({
+      task: z.string().min(1).max(200).optional(),
+      after: integer(Number.MAX_SAFE_INTEGER).default(0),
+    })
+    .parse(input)
+  const { page, skipped } = scan(p, q.after, q.task)
+  return {
+    checked: page.items.length,
+    skipped,
+    nextAfter: page.hasMore ? page.nextSeq : null,
+    ...(q.task && { taskRef: 'auto:task:' + digest(q.task) }),
+  }
+}
 export function index(p: Profile) {
   native(p, (s) => s.events({ limit: 1 }))
   const db = database(p, true)
-  const failures: Record<string, number> = {}
-  function skip(e: unknown) {
-    const key = reason(e)
-    failures[key] = (failures[key] ?? 0) + 1
-  }
   let written = 0,
     scanned = 0
   try {
     const before = cursor(db)
-    const page = native(p, (s) => s.events({ afterSeq: before, limit: 128 }))
-    const drafts: Draft[] = [],
-      changed = new Set<string>()
-    const add = (draft: Draft) => {
-      try {
-        safe(p, draft)
-        drafts.push(draft)
-      } catch (e) {
-        skip(e)
-      }
-    }
-    for (const ev of page.items) {
-      if (!ev.taskId) continue
-      changed.add(ev.taskId)
-      try {
-        const details = JSON.stringify(ev.details).slice(0, 64000)
-        add({
-          origin: 'history',
-          author: ev.actor.name,
-          item: entry.parse({
-            id: 'auto:event:' + ev.seq,
-            source: 'event:' + ev.seq,
-            title: ev.action + ' #' + ev.seq,
-            tasks: [ev.taskId],
-            summary: (ev.taskId + ' ' + ev.action + ' ' + ev.at).slice(0, 4000),
-            details,
-            category: 'history',
-            confidence: 'observed',
-          }),
-        })
-      } catch (e) {
-        skip(e)
-      }
-    }
-    const roots = new Set(changed)
-    native(p, (s) => {
-      for (const key of changed) {
-        const t = s.getTask(key)
-        if (t)
-          try {
-            if (t.source?.startsWith('worker-review:')) roots.add(t.source.slice('worker-review:'.length))
-            add(snapshot(t))
-            for (const ev of page.items)
-              if (ev.taskId === key && ev.action === 'comment') {
-                const comment = t.comments?.find((x) => 'id' in x && x.id === ev.details.commentId)
-                if (!comment) continue
-                add({
-                  origin: 'history',
-                  author: ev.actor.name,
-                  item: entry.parse({
-                    id: 'auto:comment:' + ev.seq,
-                    source: 'event:' + ev.seq,
-                    title: 'Comment #' + ev.seq,
-                    tasks: [key],
-                    summary: comment.text.slice(0, 500),
-                    details: comment.text.slice(0, 64000),
-                    category: 'comment',
-                    confidence: 'observed',
-                  }),
-                })
-              }
-          } catch (e) {
-            skip(e)
-          }
-      }
-    })
-    atomic(db, () => {
-      check(before === cursor(db), 'INDEX_BUSY')
+    const { page, drafts, roots, skipped } = scan(p, before)
+    const advanced = atomic(db, () => {
+      const current = cursor(db)
+      // A peer committed this page while we were reading. Never write the stale drafts
+      // or terminate a running worker after it has already recovered an assignment.
+      if (current > before) return current
+      check(before === current, 'INDEX_BUSY')
       repairSearch(db)
       for (const d of drafts) if (save(db, p, d.item, d.author, d.origin).changed) written++
       written += refreshSolutions(db, p, roots)
       if (page.nextSeq !== before)
         execute(db, "INSERT OR REPLACE INTO knowledge_cursor VALUES('history',?)", page.nextSeq)
     })
+    if (advanced !== undefined)
+      return {
+        cursor: advanced,
+        hasMore: true,
+        events: 0,
+        documents: 0,
+        written: 0,
+        failures: {},
+        advancedByPeer: true,
+      }
     const opt = options(p),
       alive = new Set<string>()
     const existing = rows<{ id: string }>(db, "SELECT id FROM knowledge_current WHERE origin='file'")
@@ -196,7 +239,7 @@ export function index(p: Profile) {
         if (atomic(db, () => save(db, p, item, 'document index', 'file', sha256)).changed) written++
         alive.add(key)
       } catch (e) {
-        skip(e)
+        skipped.push({ ref: key, code: reason(e) })
       }
     }
     for (const { id } of existing)
@@ -221,7 +264,14 @@ export function index(p: Profile) {
             written++
           }
         })
+    const failures: Record<string, number> = {}
+    for (const issue of skipped) failures[issue.code] = (failures[issue.code] ?? 0) + 1
     return {
+      ...(skipped.length && {
+        skipped: skipped.slice(0, 5),
+        omitted: Math.max(0, skipped.length - 5),
+        after: before,
+      }),
       cursor: page.nextSeq,
       hasMore: page.hasMore,
       events: page.items.length,

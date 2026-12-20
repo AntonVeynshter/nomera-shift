@@ -1,3 +1,4 @@
+import { stopped } from './workers/directive-view.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.mjs';
 import { assignmentExpiryMs, canAllocateAssignment, hasRevisionRoom } from './roles.mjs';
@@ -409,6 +410,9 @@ export async function launchTask({ profile, store, task, actor, requestId, attem
   const expectedDigest = profile.runner.commands?.[commandRef];
   requireValue(typeof expectedDigest === 'string' && /^[a-f0-9]{64}$/.test(expectedDigest),
     'COMMAND_NOT_APPROVED', 'The project profile has not approved this exact command specification.');
+  // Refuse new reservations early. Writer admission checks again after this observation.
+  if (!previous && store.directives) requireValue(!stopped(store.directives(), actor, task),
+    'DIRECTIVE_STOP', 'Work paused. Check the current task brief before continuing.');
   // An admitted process can outlive its lease. Do not even reserve a new
   // attempt if an expired holder could not be replaced and then released.
   if (!previous) requireValue(canAllocateAssignment(task), 'ASSIGNMENT_GENERATION_EXHAUSTED',

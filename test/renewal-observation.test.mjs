@@ -29,7 +29,7 @@ test('CLI task views carry the observed number, not revision, generation or a gu
       let reads = 0;
       const read = () => { reads++; return current; };
       const result = await runCLI(['task', ...args, '--project', root], { cwd: root, env: {},
-        openStore: () => ({ getTask: read, nextTask: read, close() {} }) });
+        openStore: () => ({ readSnapshot: work => work(), handoffs: () => [], getTask: read, nextTask: read, close() {} }) });
       assert.equal(result.exitCode, 0, result.output);
       assert.equal(reads, 1);
       assert.ok(Buffer.byteLength(result.output) <= 2048);

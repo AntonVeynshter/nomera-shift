@@ -1,6 +1,6 @@
 # NOMERA Shift user guide
 
-[Overview](README.md) · [Daily checks](#daily-checks) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
+[Overview](README.md) · [Daily checks](#daily-checks) · [Addressed handoffs](docs/handoffs.md) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
 
 ## Your first project
 
@@ -151,7 +151,11 @@ Each interval has a fixed journal boundary, `through`. Current lease observation
 
 ## When a session disappears
 
-Start with the exact task. Check the current holder, lease, operation, progress source and latest evidence. A handoff can preserve an old instruction. Look for `nextUpdate` next to `next` or `nextAction`. Check its time, source and excerpt before repeating work. For example, if the instruction says to build and the update reports a successful build, inspect the existing result first. A note alone cannot establish that the check passed. When the plan changes, record the new step with `task renew --next` along with progress and evidence. A brief looks back up to 2,048 task events. A `progress.historyGap` calls for a history check.
+Start with the exact task. Check the current holder, lease, operation, progress source and latest evidence. A handoff can preserve an old instruction. Look for `nextUpdate` next to `next` or `nextAction`. Check its time, source and excerpt before repeating work. For example, if the instruction says to build and the update reports a successful build, inspect the existing result first. A note alone cannot establish that the check passed.
+
+For a note update, read `lastNote` in the task brief. If the note is omitted, use the same brief's `detail` with `details show REF` or the MCP tool ending in `details_show`. A `nextUpdate.noteOffset` of zero means the first page starts with the note, including its author and time. Read only as far as the complete note. For longer notes, follow `nextOffset` on that same reference. A different brief has a different snapshot. Refresh an expired reference and never reuse an earlier byte offset. The note can flag outdated guidance but does not replace the official plan.
+
+When the plan changes, record the new step with `task renew --next` along with progress and evidence. A brief looks back up to 2,048 task events. A `progress.historyGap` calls for a history check.
 
 | Situation | Safe next step |
 | --- | --- |

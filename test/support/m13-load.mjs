@@ -62,16 +62,18 @@ function actorFor(slot) {
 
 // The mandatory test calls this with 5000/30. A separately labelled tiny smoke
 // may use smaller values to check transport/telemetry, never as qualification.
-export async function runMcpLoad({ applicationCalls, logicalClients, concurrency, evidenceDirectory, label }) {
+export async function runMcpLoad({ applicationCalls, logicalClients, concurrency,
+  completeReads = 2 * logicalClients, evidenceDirectory, label }) {
   assert.ok(Number.isSafeInteger(applicationCalls) && applicationCalls >= logicalClients * 8);
   assert.ok(Number.isSafeInteger(logicalClients) && logicalClients > 0);
   assert.ok(Number.isSafeInteger(concurrency) && concurrency > 0 && concurrency <= logicalClients);
+  assert.ok(Number.isSafeInteger(completeReads) && completeReads >= 2 * logicalClients);
   fs.mkdirSync(evidenceDirectory, { recursive: true });
   const logFile = path.join(evidenceDirectory, 'observations.jsonl');
   const log = fs.openSync(logFile, 'wx');
   const emit = value => fs.writeFileSync(log, JSON.stringify({ utc: new Date().toISOString(), ...value }) + '\n');
   const summary = {
-    label, requested: { applicationCalls, logicalClients, concurrency },
+    label, requested: { applicationCalls, logicalClients, concurrency, completeReads },
     node: process.version, platform: process.platform, arch: process.arch,
     logicalClientsStarted: 0, childExits: 0, activeConnections: 0, peakConnections: 0,
     application: { attempted: 0, sent: 0, responses: 0, success: 0, expectedRefusals: 0, committedCreates: 0, replays: 0 },
@@ -514,7 +516,11 @@ export async function runMcpLoad({ applicationCalls, logicalClients, concurrency
           const quota = Math.floor(applicationCalls / logicalClients) +
             (session.slot < applicationCalls % logicalClients ? 1 : 0);
           for (let index = 5; index < quota; index++) await application(session, index);
-          await pages(session);
+          // Preserve both original reads per client and distribute the extra
+          // complete reads evenly. Each one verifies bytes, digest and EOF.
+          const reads = Math.floor(completeReads / logicalClients) +
+            (session.slot < completeReads % logicalClients ? 1 : 0);
+          for (let read = 1; read < reads; read++) await pages(session);
           zeroPending(session.client);
         } catch (error) { recordFailure('logical-client', error, { slot: session.slot }); }
       }));

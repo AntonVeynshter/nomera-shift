@@ -9,6 +9,7 @@ import {
   id,
   integer,
   label,
+  taskKey,
   native,
   now,
   row,
@@ -26,7 +27,7 @@ import { probe } from './providers.mjs'
 import { cleanupClaim } from './delivery.mjs'
 import { recover, serve, tick } from './runner.mjs'
 
-const operation = z.strictObject({ role: label, task: label, model: id.optional(), request: id.optional() })
+const operation = z.strictObject({ role: label, task: taskKey, model: id.optional(), request: id.optional() })
 const byRun = z.strictObject({ id: z.uuid() })
 const byRole = z.strictObject({ role: label })
 function configure(db: DB, p: Profile, c: Policy, acknowledgement?: string) {

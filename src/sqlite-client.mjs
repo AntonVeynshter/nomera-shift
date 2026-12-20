@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module';
+import { editions, heads, journal, stopped, writeEntry } from './workers/directive-view.mjs';
+import { deliveries } from './workers/addresses.mjs';
 import fs from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -984,6 +987,12 @@ export function createSqliteClient({
       const previous = previousCommitted(receipt);
       if (previous) return previous;
       if (metadataRejected) throw metadataError;
+      // Re-evaluate after writer admission. A stop may have landed since planning.
+      if (receipt.operation === 'claim' || receipt.operation === 'launch') {
+        const pending = heads(db, () => sqlBudget(active));
+        if (pending.length && stopped(editions(pending, now()), { sessionUuid: short.actorId }, target.task))
+          fail('DIRECTIVE_STOP', 'Work paused. Check the current task brief before continuing.');
+      }
       if (Object.hasOwn(input, 'expectedPolicyRevision')) checkPolicyRevision(input.expectedPolicyRevision);
       retainLeaseDeadline(validUntilMs);
       const current = ledger();
@@ -1084,6 +1093,7 @@ export function createSqliteClient({
 
   function exportData() {
     sqlBudget(active);
+    const directives = journal(db, () => sqlBudget(active));
     const sourceSchema = metadata('schemaVersion');
     const receipts = db.prepare('SELECT json FROM receipts ORDER BY request_id').all()
       .map(row => JSON.parse(row.json));
@@ -1099,6 +1109,7 @@ export function createSqliteClient({
     return {
       format: sourceSchema === SCHEMA_VERSION ? FORMAT : 'shift.sqlite-export.v4',
       projectId, ...snapshot(), rolePolicy: rolePolicy(undefined),
+      ...(directives.length && { directives }),
       events: db.prepare('SELECT json FROM events ORDER BY seq').all().map(row => JSON.parse(row.json)),
       requestEvents: db.prepare('SELECT request_id,digest,operation,actor_id,at,seq FROM events ORDER BY seq').all()
         .map(row => ({ requestId: row.request_id, digest: row.digest, operation: row.operation,
@@ -1110,6 +1121,9 @@ export function createSqliteClient({
   function importData(data, control) {
     // Every preservation/refusal decision precedes creation of a destination.
     if (record(data) && data.projectId !== projectId) fail('PROJECT_MISMATCH', 'Imported project identity differs.');
+    const directives = record(data) && Object.hasOwn(data, 'directives')
+      ? createRequire(import.meta.url)('./workers/directives.mjs').validatedJournal(
+        data.directives, () => requireExecutionBudget(control.operationContext)) : [];
     const prepared = prepareGrowthImport(data, {
       projectId, nowUtc: new Date(now()).toISOString(), error: fail,
       checkBudget: () => requireExecutionBudget(control.operationContext),
@@ -1131,7 +1145,7 @@ export function createSqliteClient({
       }
       const populated = ['tasks', 'resources', 'events', 'receipts', 'role_policy_roles']
         .some(table => db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get());
-      if (populated || ledger().seq !== 0 || metadata(ROLE_POLICY_HEADER_KEY) !== undefined) {
+      if (populated || journal(db, () => sqlBudget(active)).length || ledger().seq !== 0 || metadata(ROLE_POLICY_HEADER_KEY) !== undefined) {
         fail('STORE_NOT_EMPTY', 'Import requires an empty target, including unknown role policy.');
       }
       for (const entry of tasks) {
@@ -1165,6 +1179,7 @@ export function createSqliteClient({
         putMetadata(ROLE_POLICY_HEADER_KEY, JSON.stringify(prepared.rolePolicy.header));
       }
       readRolePolicyRows(db, undefined, taskRecordOptions());
+      for (const entry of directives) { sqlBudget(active); writeEntry(db, entry); }
       putMetadata('ledger', JSON.stringify(prepared.ledger));
       putMetadata('importDigest', importDigest);
       return { projectId, imported: true };
@@ -1419,6 +1434,13 @@ export function createSqliteClient({
     if (op === 'init') return atomic(true, () => ({ projectId, initialized: initialize() }), true, control);
     if (op === 'import') return importData(input.data, control);
     if (op === 'commit') return prepareCommitInput(input, control)();
+    if (op === 'recordDirective') return finish(atomic(true, () => {
+      identity();
+      const { prepareDirective } = createRequire(import.meta.url)('./workers/directives.mjs');
+      const { item, replayed } = prepareDirective(journal(db, () => sqlBudget(active)), input.data, input.actorId, now());
+      if (!replayed) writeEntry(db, item);
+      return { id: item.id, seq: item.seq, version: item.version, request: item.request, replayed };
+    }, false, control));
     if (op === 'commitRolePolicy') return finish(commitRolePolicy(input, control));
     return finish(atomic(false, () => {
       identity();
@@ -1482,6 +1504,11 @@ export function createSqliteClient({
         case 'getRequest': return requestEvidence(input.requestId, input.expectedDigest);
         case 'getRequestEvent': return readRequestEvent(db, input.requestId, taskRecordOptions());
         case 'maintenanceStatus': return maintenanceObservation;
+        case 'directives': {
+          const values = (input.history ? journal : heads)(db, () => sqlBudget(active));
+          return values.length ? editions(values, input.at ?? now(), input.history) : [];
+        }
+        case 'handoffs': return deliveries(db, () => sqlBudget(active));
         case 'events': {
           const { afterSeq = 0, taskId = null, limit = 100 } = input;
           let rows;

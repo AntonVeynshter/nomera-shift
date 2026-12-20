@@ -1,5 +1,8 @@
+import { compact, overview, taskNotice } from './workers/directive-view.mjs';
+import { addresses, notice } from './workers/addresses.mjs';
 import { createRequire } from 'node:module';
 import { nextUpdate } from './next-update.mjs';
+import { briefNote, noteAccess } from './workers/note-access.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { assignmentLimitAdvice, pageTask, pending, runAdvice, runInfo, terminal, uuid } from './inspection.mjs';
 import { assertManualCriterion, independentReviewPolicy, isManualCriterion, normalizeManualReviewerSessionIds, manualReviewerRoles, liveReviewerSeat } from './manual-review-policy.mjs';
@@ -210,9 +213,10 @@ function taskFacts(store, task, view, actor, context, profile) {
     takeover.explicit = 'Not recommended by task next. Explicit task takeover may still pass Store checks.';
   const role = view.roles.get(task.role);
   const review = task.currentTechnicalReview;
-  const note = task.comments?.findLast?.(item => item.kind === 'note' && item.text);
   const update = summary.nextUpdate;
-  const lastNote = note ? { by: note.author?.sessionUuid ?? null, at: note.createdAt ?? null, text: note.text } : null;
+  // This is the destination of the hint displayed in other views.
+  if (update) delete update.see;
+  const lastNote = briefNote(task.comments, task.nextUpdate, update);
   return {
     ok: true, scope: 'task', id: task.id, revision: task.revision, state: task.state,
     run: operation(task, view, actor), externalProcesses: 'unknown', activity: 'unknown',
@@ -236,17 +240,24 @@ function taskFacts(store, task, view, actor, context, profile) {
 
 function compactTask(facts, fits, writeDetail) {
   if (fits(facts)) return facts;
+  const access = noteAccess(facts);
   const result = { ok: true, scope: 'task', id: facts.id, revision: facts.revision, state: facts.state,
     run: facts.run, externalProcesses: 'unknown', activity: 'unknown', omitted: true,
     detail: 'details:00000000-0000-0000-0000-000000000000',
+    ...(facts.directives && { directives: compact(facts.directives) }),
+    ...(facts.knowledgeRef && { knowledgeRef: facts.knowledgeRef }),
+    ...(facts.addressed && { addressed: { count: facts.addressed.count, seq: facts.addressed.seq, seeDetail: true } }),
     restrictions: { seeDetail: true }, blocker: { seeDetail: true }, nextAction: { seeDetail: true },
-    ...(facts.nextUpdate && { nextUpdate: { seeDetail: true, warning: facts.nextUpdate.warning } }),
+    ...(access.short && { nextUpdate: access.short }),
     progress: { seeDetail: true }, assignment: facts.assignment };
   if (!fits(result)) {
     const fallback = { ok: true, scope: 'task', omitted: true,
       warning: 'Identifiers exceed budget. Do not start. Read details first.', detail: result.detail };
+    for (const key of ['directives', 'addressed', 'nextUpdate', 'knowledgeRef']) {
+      if (result[key] && fits({ ...fallback, [key]: result[key] })) fallback[key] = result[key];
+    }
     requireValue(fits(fallback), 'BRIEF_TOO_LARGE', 'Do not start. Shorten the RPC ID or use task show.');
-    fallback.detail = writeDetail(facts);
+    fallback.detail = writeDetail(access.detail());
     return fallback;
   }
   const add = (key, value) => {
@@ -255,13 +266,15 @@ function compactTask(facts, fits, writeDetail) {
     return true;
   };
   const missing = {};
+  if (facts.directives && !add('directives', facts.directives)) missing.directives = facts.directives;
+  if (facts.addressed && !add('addressed', facts.addressed)) missing.addressed = facts.addressed;
   // Keep the actionable check alongside the run and the three detail
   // markers before spending spare bytes on potentially long notes.
   if (!add('verification', facts.verification)) missing.verification = facts.verification;
   if (facts.reviewers && !add('reviewers', facts.reviewers)) missing.reviewers = facts.reviewers;
-  if (facts.nextUpdate && !add('nextUpdate', facts.nextUpdate)) {
+  if (access.hint && !add('nextUpdate', access.hint)) {
     missing.nextUpdate = facts.nextUpdate;
-    add('nextUpdate', { ...facts.nextUpdate, excerpt: shortenUtf8(facts.nextUpdate.excerpt, 64), seeDetail: true });
+    add('nextUpdate', { ...access.hint, excerpt: shortenUtf8(access.hint.excerpt, 64), seeDetail: true });
   }
   for (const key of ['restrictions', 'blocker', 'nextAction']) {
     const value = facts[key];
@@ -293,8 +306,8 @@ function compactTask(facts, fits, writeDetail) {
       if (key === 'holder' && facts.holder) add(key, { sessionUuid: facts.holder.sessionUuid });
     }
   }
-  // Put the omitted fields first so recovery never pages through task comments.
-  result.detail = writeDetail({ ...missing, ...facts });
+  // Keep the referenced note ahead of long restrictions and progress.
+  result.detail = writeDetail(access.detail(missing));
   return result;
 }
 
@@ -329,6 +342,7 @@ function recommendations(store, view, actor, excluded, context) {
 function listBrief(store, view, input, scope, actor, fits, excluded, context, writeDetail) {
   const role = view.roles.get(input.role);
   const takeover = scope === 'takeovers';
+  const inbox = addresses(store.handoffs());
   const tasks = takeover ? recommendations(store, view, actor, excluded, context)
     : view.tasks.filter(task => (!input.role || task.role === input.role)
       && (!input.me || uuid(task.assignment?.holder) && uuid(task.assignment.holder) === uuid(actor))
@@ -358,6 +372,7 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
   for (const task of tasks) {
     requireExecutionBudget(context);
     hash.update(JSON.stringify(pageTask(task)));
+    if (inbox.has(task.id)) hash.update(JSON.stringify(inbox.get(task.id)));
     // Takeover candidates already include the full card. Expiry that adds
     // a candidate changes the ordered list itself.
     if (takeover) continue;
@@ -385,6 +400,9 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
       task.nextAction = full.nextAction;
     }
   }
+  const orders = store.directives();
+  const directives = overview(orders, actor, tasks, input);
+  if (orders.length) hash.update(JSON.stringify(orders));
   const snapshot = hash.digest('hex');
   requireValue(offset <= tasks.length && (!input.snapshot || input.snapshot === snapshot),
     'BRIEF_STALE', 'The selection changed. Restart without offset and snapshot.');
@@ -410,6 +428,8 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
     }
   }
   if (input.me) result.sessionUuid = actor.sessionUuid;
+  if (directives) result.directives = fits({ ...result, directives, reserve: 'x'.repeat(360) })
+    ? directives : compact(directives);
   for (const task of page) {
     const row = { id: task.id, priority: task.priority, role: task.role, assignment: lease(task, view.now),
       run: operation(task, view, actor), blocker: task.blocker, nextAction: task.nextAction || null,
@@ -417,6 +437,10 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
     if (uuid(task.assignment?.holder)) row.holderId = uuid(task.assignment.holder);
     else row.holder = null;
     if (row.title !== task.title) row.omitted = true;
+    const incoming = notice(inbox.get(task.id), task.id, task.assignment?.id);
+    if (incoming) row.addressed = incoming;
+    const info = taskNotice(orders, actor, task);
+    if (info) row.directives = compact(info);
     const update = takeover ? nextUpdate(task) : updates.get(task.id);
     if (update) row.nextUpdate = update;
     if (takeover) row.action = 'task takeover';
@@ -440,6 +464,12 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
       for (const key of ['criterion', 'questions', 'progress', 'title', 'nextAction', 'nextUpdate', 'blocker', 'holder', 'holderId', 'role', 'reviewers']) {
         if (canAdd(row)) break;
         if (row[key] == null) continue;
+        if (key === 'nextUpdate') {
+          row.nextUpdate = { seeTask: true, warning: row.nextUpdate.warning };
+          if (canAdd(row)) break;
+          // A plan whose warning no longer fits must not look actionable.
+          row.nextAction = { seeTask: true };
+        }
         row[key] = key === 'blocker' || key === 'nextAction' ? { seeTask: true } : undefined;
       }
       // Even two valid identifiers can exceed the nested MCP budget. Size
@@ -448,6 +478,8 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
         const item = { id: task.id, omitted: true, detail: 'details:00000000-0000-0000-0000-000000000000',
           run: row.run?.pending ? { pending: true, state: row.run.state, action: 'No restart. Read details first.' }
             : undefined };
+        if (row.directives) item.directives = row.directives;
+        if (row.addressed) item.addressed = { count: row.addressed.count, seeDetail: true };
         if (!canAdd(item)) delete item.id;
         requireValue(canAdd(item), 'BRIEF_TOO_LARGE', 'Do not start. Shorten the RPC ID or use task show.');
         item.detail = writeDetail(full);
@@ -473,25 +505,31 @@ export function readBrief(profile, input, actor, context, fits) {
     authorize: arg => arg.action === 'takeover' && !excluded.has(arg.task.id)
       && (!input.task || arg.task.id === input.task) && authorizeTaskOperation(profile, arg) });
   try {
-    const { tasks, observedAt, rolePolicy } = store.getRoleContext([]);
-    const roles = rolePolicy.header ? rolePolicy.roles : registry;
-    const view = { projectId: profile.projectId, root: profile.root, dbPath: options.dbPath, tasks, now: Date.parse(observedAt),
-      roles: new Map(roles.map(role => [role.id, role])), byId: new Map(tasks.map(task => [task.id, task])),
-      allowed: authorizeTaskOperation(profile, { action: 'takeover' }) === true,
-      goal: profile.goal, currentPriority: profile.currentPriority };
-    view.reviewers = reviewerPool(profile, view);
-    if (scope !== 'task') return listBrief(store, view, input, scope, actor, fits, excluded, context,
-      detailWriter(profile, { operationContext: context }));
-    requireValue(view.byId.has(input.task), 'TASK_NOT_FOUND', 'Task not found.');
-    const task = store.getTask(input.task);
-    requireValue(view.byId.get(task.id)?.revision === task.revision &&
-      view.byId.get(task.id)?.assignment?.renewalNumber === task.assignment?.renewalNumber, 'BRIEF_STALE', 'Refresh the task brief.');
-    const facts = taskFacts(store, task, view, actor, context, profile);
-    const result = compactTask(facts, fits, detailWriter(profile, { operationContext: context }));
-    if (profile.knowledge?.enabled === true) {
-      const { enrich } = createRequire(import.meta.url)('./workers/knowledge.mjs');
-      return enrich(profile, task, result, fits);
-    }
-    return result;
+    return store.readSnapshot(() => {
+      const { tasks, observedAt, rolePolicy } = store.getRoleContext([]);
+      const roles = rolePolicy.header ? rolePolicy.roles : registry;
+      const view = { projectId: profile.projectId, root: profile.root, dbPath: options.dbPath, tasks, now: Date.parse(observedAt),
+        roles: new Map(roles.map(role => [role.id, role])), byId: new Map(tasks.map(task => [task.id, task])),
+        allowed: authorizeTaskOperation(profile, { action: 'takeover' }) === true,
+        goal: profile.goal, currentPriority: profile.currentPriority };
+      view.reviewers = reviewerPool(profile, view);
+      if (scope !== 'task') return listBrief(store, view, input, scope, actor, fits, excluded, context,
+        detailWriter(profile, { operationContext: context }));
+      requireValue(view.byId.has(input.task), 'TASK_NOT_FOUND', 'Task not found.');
+      const task = store.getTask(input.task);
+      requireValue(view.byId.get(task.id)?.revision === task.revision &&
+        view.byId.get(task.id)?.assignment?.renewalNumber === task.assignment?.renewalNumber, 'BRIEF_STALE', 'Refresh the task brief.');
+      const facts = taskFacts(store, task, view, actor, context, profile);
+      const incoming = notice(addresses(store.handoffs()).get(task.id), task.id, task.assignment?.id);
+      if (incoming) facts.addressed = incoming;
+      const info = taskNotice(store.directives(), actor, task);
+      if (info) facts.directives = info;
+      const knowledge = profile.knowledge?.enabled === true
+        ? createRequire(import.meta.url)('./workers/knowledge.mjs') : null;
+      const hints = knowledge?.suggestions(profile, task);
+      if (hints?.length) facts.knowledgeRef = { count: hints.length, see: 'knowledge hints' };
+      const result = compactTask(facts, fits, detailWriter(profile, { operationContext: context }));
+      return hints?.length ? knowledge.enrich(hints, result, fits) : result;
+    });
   } finally { store.close(); }
 }

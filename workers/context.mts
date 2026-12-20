@@ -13,6 +13,7 @@ import type { Run } from './ledger.mjs'
 type WebResult = { url: string; snippet: string }
 type Inputs = {
   files: { path: string; kind: string; sha256: string }[]
+  addresses?: string
   correctionRevision?: number
   digest: string
 }
@@ -23,9 +24,12 @@ export function prior(p: Profile, q: string, files: string[] = []) {
   const db = database(p)
   try {
     if (!row(db, "SELECT 1 FROM sqlite_schema WHERE name='knowledge_current'")) return []
-    return search(db, p, { q, limit: 12 }, undefined, files)
-      .filter((x) => !['task', 'history', 'comment'].includes(x.category))
-      .slice(0, 4)
+    return (
+      search(db, p, { q, limit: 12 }, undefined, files)
+        // A durable handoff is already supplied by incoming with task, evidence and role checks.
+        .filter((x) => !['task', 'history', 'comment', 'handoff'].includes(x.category))
+        .slice(0, 4)
+    )
   } finally {
     db.close()
   }
@@ -34,7 +38,7 @@ export const workerActor = (r: Run) => ({ sessionUuid: r.id, name: 'AI ' + r.id.
 // Structural checks only. Avoid invoking a codec or inflating attacker-controlled data.
 function completePng(data: Buffer) {
   let imageBytes = 0
-  for (let i = 8; i + 12 <= data.length; ) {
+  for (let i = 8; i + 12 <= data.length;) {
     const n = data.readUInt32BE(i),
       end = i + n + 12
     if (end > data.length || crc32(data.subarray(i + 4, end - 4)) !== data.readUInt32BE(end - 4)) return false
@@ -52,7 +56,7 @@ function completeJpeg(data: Buffer) {
   let frame = false,
     scan = false,
     payload = false
-  for (let i = 2; i < data.length; ) {
+  for (let i = 2; i < data.length;) {
     if (data[i++] !== 255) {
       if (!scan) return false
       payload = true
@@ -110,6 +114,30 @@ function view(t: Task) {
     notes: t.comments?.slice(-8).map((c) => ({ text: c.text, kind: c.kind, resolution: c.resolution })),
   }
 }
+function incoming(p: Profile, taskId: string, b: Binding) {
+  if (!b.sources.includes('task') || !b.sources.includes('evidence')) return []
+  return native(p, (store) =>
+    store
+      .handoffs()
+      .filter(
+        (d) =>
+          d.state === 'current' &&
+          d.edition.to.includes(taskId) &&
+          (!b.taskRoles.length || b.taskRoles.includes(store.getTask(d.source).role ?? '')),
+      )
+      .map((d) => ({
+        seq: d.seq,
+        source: d.source,
+        result: d.edition.result,
+        next: d.edition.next,
+        evidence: d.edition.evidence,
+        artifacts: d.edition.artifacts,
+        version: d.edition.version,
+        commit: d.edition.commit,
+        sha256: d.edition.sha256,
+      })),
+  )
+}
 export function prompt(p: Profile, c: Policy, b: Binding, m: Provider, r: Run) {
   const role = roles(p).find((x) => x.id === b.role)
   check(role, 'ROLE_NOT_FOUND')
@@ -134,6 +162,11 @@ export function prompt(p: Profile, c: Policy, b: Binding, m: Provider, r: Run) {
   if (b.sources.includes('task')) {
     add('task', view(t))
     if (correction) add('correction', view(correction))
+  }
+  const addressed = incoming(p, t.id, b)
+  if (addressed.length) {
+    // Refuse to silently reason over an incomplete set. Existing context budgets still apply.
+    add('handoffs', addressed)
   }
   if (b.sources.includes('brief')) {
     // A native brief may include notes, task facts and knowledge. Do not widen a narrow grant.
@@ -275,12 +308,15 @@ export function prompt(p: Profile, c: Policy, b: Binding, m: Provider, r: Run) {
   check(size <= b.context, 'CONTEXT_TOO_LARGE')
   const inputs: Inputs = {
     files,
+    addresses: addressed.length ? digest(addressed) : undefined,
     correctionRevision: correction?.revision,
     digest: digest([data, system, pictures.map((x) => sha(x.data))]),
   }
   if (ck.inputs)
     check(
-      digest(ck.inputs.files) === digest(files) && ck.inputs.correctionRevision === inputs.correctionRevision,
+      ck.inputs.addresses === inputs.addresses &&
+        digest(ck.inputs.files) === digest(files) &&
+        ck.inputs.correctionRevision === inputs.correctionRevision,
       'STALE_INPUT',
     )
   return { ctx, size, task: t, digest: inputs.digest, inputs }
@@ -290,6 +326,8 @@ export function verifyInputs(p: Profile, r: Run, b: Binding) {
   // Older queued results have no proof of the bytes that were sent.
   check(reviewed || (!b.files.length && !r.checkTask), 'INPUT_PROOF_REQUIRED')
   if (!reviewed) return
+  const addressed = incoming(p, r.task, b)
+  check(reviewed.addresses === (addressed.length ? digest(addressed) : undefined), 'STALE_INPUT')
   if (r.checkTask) check(task(p, r.checkTask).revision === reviewed.correctionRevision, 'STALE_CORRECTION')
   check(reviewed.files.length === b.files.length, 'STALE_INPUT')
   for (const file of reviewed.files) {

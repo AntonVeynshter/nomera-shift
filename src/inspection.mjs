@@ -1,3 +1,4 @@
+import { compact, overview } from './workers/directive-view.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
 import { requireExecutionBudget } from './execution-context.mjs';
@@ -94,7 +95,9 @@ export function inspect(kind, profile, input, actor, context, fits, project) {
       const rank = t => roleRank(roles.get(t?.role));
       const order = (a, b) => rank(a) - rank(b) || a.priority - b.priority ||
         Buffer.compare(Buffer.from(a.id), Buffer.from(b.id));
-      return { tasks, byId, roles, now, observedAt, selected, lease, rank, order,
+      const orders = store.directives();
+      const directives = orders.length ? overview(orders, actor, tasks.filter(selected), input) : undefined;
+      return { tasks, byId, roles, now, observedAt, selected, lease, rank, order, orders, directives,
         full(task) {
           tick();
           const card = store.getTask(task.id);
@@ -181,7 +184,9 @@ export function bounded({ fits, publish, tick }, headerAt, start, end, row, cont
     }
     const header = headerAt(next, write);
     if (omitted) grouped[0] = { ...grouped[0], detail: write(omitted) };
-    return { ...header, items: grouped, ...fields };
+    const value = { ...header, items: grouped, ...fields };
+    if (header.directives && !fits(value)) value.directives = compact(header.directives);
+    return value;
   };
   for (let i = start; i < end; i++) {
     tick();

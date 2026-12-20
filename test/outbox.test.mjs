@@ -536,6 +536,8 @@ test('an unavailable configured OUTBOX does not block an ordinary task read or c
       assert.equal(options.projectId, 'outbox-fixture');
       assert.equal(options.dbPath, path.join(fs.realpathSync.native(f.root), '.nomera-shift', 'coordination.sqlite'));
       return {
+        readSnapshot(read) { return read(); },
+        handoffs() { return []; },
         getTask(id) { assert.equal(id, knownTask.id); return knownTask; },
         close() { closed += 1; },
       };

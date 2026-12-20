@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module';
+import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
+import { addresses, notice } from './workers/addresses.mjs';
 import { recordNextUpdate } from './next-update.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { createSqliteClient } from './sqlite-client.mjs';
@@ -363,13 +366,22 @@ function createStore(options = {}, snapshotOnly = false) {
     return finishRead(() => getRolePolicy(query));
   } };
   if (snapshotOnly === 'task') return { getTask(id, section) {
-    return finishRead(() => {
+    const read = () => {
       if (section === 'full') return readTask(id);
       const task = section === 'acceptance' ? sqliteCall('taskAcceptance', { taskId: id }).task
         : snapshot(undefined, [], false, id).tasks.get(id)?.task;
       if (!task) fail('TASK_NOT_FOUND', 'Task not found.', { taskId: id });
-      return copy(task);
-    });
+      const result = copy(task);
+      if (section === 'metadata') {
+        const incoming = notice(addresses(sqliteCall('handoffs')).get(id), id, task.assignment?.id);
+        if (incoming) result.addressed = incoming;
+        const directives = taskNotice(sqliteCall('directives'), options.directiveActor, result);
+        if (directives) result.directives = directives;
+      }
+      return result;
+    };
+    return finishRead(() => section === 'metadata'
+      ? bridge.readTransaction(read, { operationContext: activeOperationContext }) : read());
   } };
 
   function getRolePolicy(query = {}) {
@@ -1039,11 +1051,16 @@ function createStore(options = {}, snapshotOnly = false) {
         || Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)));
   }
 
+  function ordersAt(t) {
+    return activeView.directives ??= sqliteCall('directives', { at: t });
+  }
+
   function nextTaskInView(filters, t, tasks = orderedCandidates(filters), claimInput = {}) {
     const candidateActor = filters.actor ? actorOf(filters.actor) : null;
     for (const value of tasks) {
       let task = readTask(value.id, false);
-      if (!matchesCandidateFilters(task, filters)) continue;
+      if (!matchesCandidateFilters(task, filters) || stopped(ordersAt(t), candidateActor, task)) continue;
+      if (!candidateActor && task.role !== null && activeView.rolePolicy.header === null && missingProfileRole(task.role)) continue;
       // A fresh claim and an expired takeover both increment these coordinates.
       if (!canAllocateAssignment(task) || !hasRevisionRoom(task, 'assign')) continue;
       if (task.assignment !== null) {
@@ -1107,6 +1124,10 @@ function createStore(options = {}, snapshotOnly = false) {
       }
       if (!matchesCandidateFilters(task, filters) || (scope && !scope.has(task.id))) {
         if (mine) omit(task, task.id === filters.skip ? 'skipped' : 'outsideScope');
+        continue;
+      }
+      if (stopped(ordersAt(t), actor, task)) {
+        if (mine || !task.assignment || lease.state === 'expired') omit(task, 'directive');
         continue;
       }
       if (!mine) {
@@ -1205,6 +1226,7 @@ function createStore(options = {}, snapshotOnly = false) {
             || task.run !== null || task.assignment?.preparation === true
             || !liveOwnContinuation(task, continuationAdmission.input, candidateActor, t)
             || !dependenciesComplete(task) || resourceOccupant(task, t)) continue;
+          if (stopped(ordersAt(t), candidateActor, task)) continue;
           if (hookResult(authorize, { action: 'claim', task, input: continuationAdmission.input,
             actor: candidateActor, projectId }) !== false) continuationAdmission.taskIds.push(task.id);
         }
@@ -1505,6 +1527,7 @@ function createStore(options = {}, snapshotOnly = false) {
         resourceChanges, event,
         receipt: { requestId, digest, operation, at: iso(t), requestCanonical, result: response },
         ...((['transfer', 'wait', 'resume', 'finish', 'launch', 'renew', 'bind_resource'].includes(operation) ||
+          (operation === 'handoff' && details.holderAction) ||
           (operation === 'claim' && details.continued === true) ||
           (operation === 'release' && details.releaseAuthority === 'holder'))
           ? { validUntilMs: assignmentExpiryMs(before.assignment) } : {}),
@@ -2018,18 +2041,72 @@ function createStore(options = {}, snapshotOnly = false) {
       }, options);
     },
 
+    // Synchronous composed reads share the existing SQLite snapshot and budget.
+    // The bridge already rejects async callbacks and writes in a read transaction.
+    readSnapshot(read) {
+      assertOpen();
+      if (typeof read !== 'function') fail('INVALID_INPUT', 'A snapshot requires a synchronous reader.');
+      return bridge.readTransaction(read, { operationContext: activeOperationContext });
+    },
+
     getTask(id) { return readTask(id); },
 
-    nextTask(filters = {}) {
+    nextTask(filters = {}, advice = false) {
       // An explicit empty selector is not an omitted one.
       if (filters.role !== undefined) text(filters.role, 'role', 200);
       if (filters.resource !== undefined) text(filters.resource, 'resource', 200);
       if (filters.skip !== undefined) text(filters.skip, 'skip', 200);
-      return observeCollectionResult(withView(() => filters.personal === true
-        ? personalNext(filters, serverNow()) : nextTaskInView(filters, serverNow())));
+      return observeCollectionResult(withView(() => {
+        const t = serverNow();
+        const result = filters.personal === true ? personalNext(filters, t) : { task: nextTaskInView(filters, t) };
+        const items = ordersAt(t);
+        if (items.length) {
+          const info = result.task ? taskNotice(items, filters.actor, result.task)
+            : overview(items, filters.actor, orderedCandidates(filters), filters);
+          if (info) result.directives = info;
+        }
+        if (filters.personal === true || advice) return result;
+        return result.task && result.directives ? { ...result.task, directives: result.directives } : result.task;
+      }));
     },
 
     getRoleContext(...args) { return observeCollectionResult(getRoleContext(...args)); },
+
+    directives(history = false) {
+      assertOpen();
+      return observeCollectionResult(sqliteCall('directives', { history }));
+    },
+
+    recordDirective(data, actor) {
+      assertOpen();
+      const caller = actorOf(actor);
+      if (hookCache || activeView) fail('STORE_REENTRANT', 'A directive requires its own transaction.');
+      if (hookResult(authorize, { action: 'directive', actor: caller, projectId }) !== true)
+        fail('NOT_AUTHORIZED', 'A coordinator or worker administrator is required.');
+      return sqliteCall('recordDirective', { data, actorId: caller.sessionUuid });
+    },
+
+    handoffs() { return observeCollectionResult(sqliteCall('handoffs')); },
+
+    recordHandoff(id, input, ctx, options) {
+      return mutation('handoff', id, input, ctx, (task, data, c, t) => {
+        allowed('comment', task, data, c.actor, true);
+        const holderAction = ['read', 'link'].includes(data.kind) ||
+          holderSessionUuid(task.assignment?.holder) === c.actor.sessionUuid;
+        if (holderAction) held(task, c, t);
+        else {
+          observedAssignment(task, c);
+          allowed('reassign', task, data, c.actor, true);
+        }
+        const { planAddress } = createRequire(import.meta.url)('./workers/handoff.mjs');
+        const address = planAddress(task, data, c, {
+          deliveries: () => sqliteCall('handoffs'),
+          task: key => readTask(key, false),
+          event: seq => sqliteCall('events', { afterSeq: seq - 1, limit: 1 }).events[0],
+        });
+        return { task, details: { address, holderAction, assignmentGenerationBefore: c.assignmentGeneration } };
+      }, options);
+    },
 
     commentTask(id, input, ctx, options) {
       return mutation('comment', id, input, ctx, (task, data, c, t) => {
@@ -2242,7 +2319,7 @@ function createStore(options = {}, snapshotOnly = false) {
     },
 
     takeoverTask(id, input, ctx, options) {
-      return mutation('takeover', id, input, ctx, (task, data, c, t) => {
+      const outcome = mutation('takeover', id, input, ctx, (task, data, c, t) => {
         activeTask(task);
         if (!data || typeof data !== 'object' || Array.isArray(data)) {
           fail('INVALID_INPUT', 'takeover requires a reason and next action.');
@@ -2280,6 +2357,17 @@ function createStore(options = {}, snapshotOnly = false) {
           assignmentGenerationAfter: task.assignmentGeneration,
         } };
       }, options);
+      // The immutable receipt describes the transfer. Replays also need current policy.
+      try {
+        const info = store.readSnapshot(() => {
+          const items = store.directives();
+          return items.length && taskNotice(items, ctx.actor, readTask(id));
+        });
+        if (info) return { ...outcome, directives: info };
+      } catch {
+        return { ...outcome, directives: { unknown: true, stopped: true, see: 'brief --task' } };
+      }
+      return outcome;
     },
 
     releaseTask(id, input, ctx, options) {
