@@ -194,7 +194,7 @@ export const TASK_OPERATION_REGISTRY = freezeMetadata({
   renew: descriptor('renew', 'shift_tasks_renew', {
     progress: reason, evidence: reason, next: reason,
     renewalNumber: { ...generation,
-      description: 'Original observed renewal counter. Required, nonnegative and safe; never refresh it when retrying a lost reply.' },
+      description: 'Copy the original assignment.renewalNumber without incrementing it (0 stays 0). Keep the original request ID and operands after a lost reply.' },
   }, ['assignmentId', 'renewalNumber', 'progress', 'evidence'], {
     assigned: true, method: 'renewTask', observeContext: true,
     inputFields: { progress: 'progress', evidence: 'evidence', next: 'nextAction' },

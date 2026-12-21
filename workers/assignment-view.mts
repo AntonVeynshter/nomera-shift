@@ -1,5 +1,43 @@
 import { assignmentConfirmationTimes, assignmentTimeMs, holderUuid, leaseFacts } from '../roles.mjs'
 
+// A caller-supplied request ID may refer to a lost reply. Missing original
+// operands cannot be recovered by looking up today's assignment.
+export function missingRenewalFences(requestId: string, flags: Record<string, unknown>) {
+  const missing = ['revision', 'assignment', 'generation']
+    .filter((name) => flags[name] === undefined)
+    .map((name) => '--' + name)
+  const message = 'Missing ' + missing.join(', ') + ' with --request-id. Counter not checked. ' +
+    'For a new renewal copy assignment.renewalNumber from task show (0 stays 0). ' +
+    'For a lost reply inspect request show and preserve the original ID and all operands.'
+  return ['REQUEST_REPLAY_UNAVAILABLE', message, {
+    requestId, dispatched: false, indeterminate: true, reason: 'RENEWAL_FENCES_REQUIRED', missing,
+  }] as const
+}
+
+export function renewalMessage(supplied: number, stored: number) {
+  const direction = supplied > stored ? 'ahead of' : 'behind'
+  return 'Supplied renewal number ' + supplied + ' is ' + direction + ' assignment.renewalNumber ' + stored +
+    '. A fresh renewal takes the observed value without incrementing it.'
+}
+
+export function renewalConflict(details: unknown, uncertain = field(details, 'indeterminate') === true) {
+  const supplied = field(details, 'expectedRenewalNumber')
+  const stored = field(details, 'actualRenewalNumber')
+  if (typeof supplied !== 'number' || typeof stored !== 'number' || supplied === stored ||
+      !Number.isSafeInteger(supplied) || !Number.isSafeInteger(stored) || supplied < 0 || stored < 0)
+    return {}
+  return {
+    message: renewalMessage(supplied, stored) + (uncertain
+      ? ' Original outcome unknown. Inspect request show and keep the original ID and operands.' : ''),
+    details: {
+      expectedRenewalNumber: supplied,
+      actualRenewalNumber: stored,
+      ...(uncertain && { indeterminate: true, effect: 'unknown' }),
+      ...(field(details, 'currentAttemptEffect') === 'absent' && { currentAttemptEffect: 'absent' }),
+    },
+  }
+}
+
 type Work = { action: string; at: string }
 type Card = { assignment?: { id?: string; holder?: unknown } | null; lastHolderWork?: Work }
 const workActions = new Set([

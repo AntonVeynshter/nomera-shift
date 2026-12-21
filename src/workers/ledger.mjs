@@ -232,8 +232,17 @@ function usage(p, a, m, r, raw, pictures) {
     guard(event);
     return { event, spent: micro(estimate.amount) + pictures * m.imageFee + m.requestFee };
 }
+// The existing side table keeps old ledgers readable without an ALTER or
+// reconfiguration. Preserve reconciliation evidence in its own column.
+export function recordTrace(db, attempt, trace, error) {
+    set(db, 'semantic:' + attempt, JSON.stringify({
+        stage: error ? trace.stage : null,
+        providerRequestId: trace.providerRequestId,
+        error,
+    }));
+}
 // Settle counters and save the validated continuation in one usage-ledger transaction.
-export function settle(db, p, aId, r, m, raw, images, save) {
+export function settle(db, p, aId, r, m, raw, images, save, trace) {
     atomic(db, () => {
         const a = row(db, 'SELECT * FROM worker_attempts WHERE id=?', aId);
         check(a?.state === 'sent' && a.run === r.id && runById(db, r.id).writer === r.writer, 'ATTEMPT_NOT_ACTIVE');
@@ -245,6 +254,8 @@ export function settle(db, p, aId, r, m, raw, images, save) {
             execute(db, 'INSERT INTO records(id,json,fingerprint,source_id,generation) VALUES(?,?,?,?,?)', 'worker:' + a.id, JSON.stringify(result.event), digest(result.event), 'worker', '1');
         }
         execute(db, "UPDATE worker_attempts SET state='measured',spent=? WHERE id=?", spent, a.id);
+        if (trace)
+            recordTrace(db, a.id, trace, spent > a.hold ? 'PRICE_OVERRUN' : null);
         if (spent > a.hold) {
             set(db, 'overrun', '1');
             execute(db, "UPDATE worker_runs SET state='failed',error='PRICE_OVERRUN' WHERE id=?", r.id);
@@ -267,10 +278,16 @@ export function expenses(db, c, b, m) {
     };
 }
 export function history(db, run) {
-    const events = rows(db, `SELECT a.*,r.json AS record FROM worker_attempts a
-    LEFT JOIN records r ON r.id='worker:'||a.id ` +
+    const events = rows(db, `SELECT a.*,r.json AS record,t.value AS trace FROM worker_attempts a
+    LEFT JOIN records r ON r.id='worker:'||a.id
+    LEFT JOIN worker_state t ON t.key='semantic:'||a.id ` +
         (run ? 'WHERE a.run=? ORDER BY a.at' : 'ORDER BY a.at DESC LIMIT 50'), ...(run ? [run] : []));
-    return events.map(({ record, ...a }) => {
+    return events.map(({ record, trace, ...attempt }) => {
+        const a = { ...attempt };
+        if (trace) {
+            const { stage, providerRequestId, error } = JSON.parse(trace);
+            Object.assign(a, { stage, providerRequestId, error });
+        }
         if (!record)
             return a;
         const { metrics, model, provider } = JSON.parse(record);

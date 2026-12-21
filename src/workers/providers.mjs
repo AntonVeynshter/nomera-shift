@@ -74,7 +74,7 @@ function toolRequest(name, args) {
 }
 const openai = {
     path: '/responses',
-    body({ m, b, ctx, last }) {
+    body({ m, b, ctx, last, extractionSchema }) {
         const content = [
             { type: 'input_text', text: JSON.stringify(ctx.data) },
             ...ctx.pictures.map((x) => ({
@@ -96,8 +96,15 @@ const openai = {
                 tools: available.map((t) => ({ ...t, type: 'function', strict: true })),
                 parallel_tool_calls: false,
             }),
-            ...(m.features.includes('structured') && {
-                text: { format: { type: 'json_schema', name: 'report', strict: true, schema } },
+            ...((extractionSchema || m.features.includes('structured')) && {
+                text: {
+                    format: {
+                        type: 'json_schema',
+                        name: extractionSchema ? 'knowledge_edges' : 'report',
+                        strict: true,
+                        schema: extractionSchema ?? schema,
+                    },
+                },
             }),
         };
     },
@@ -105,14 +112,16 @@ const openai = {
         const usage = record.parse(v.usage);
         const output = blocks.safeParse(v.output).data ?? [];
         const calls = output.filter((x) => x.type === 'function_call');
-        const answer = output
-            .flatMap((x) => blocks.safeParse(x.content).data ?? [])
+        const content = output.flatMap((x) => blocks.safeParse(x.content).data ?? []);
+        const answer = content
             .filter((x) => x.type === 'output_text' && typeof x.text === 'string')
             .map((x) => x.text)
             .join('');
         return {
             usage,
-            partial: v.status !== 'completed' || calls.length > 1,
+            refused: content.some((x) => x.type === 'refusal'),
+            partial: v.status !== 'completed' || calls.length > 1 ||
+                output.some((x) => x.type === 'message' && x.status != null && x.status !== 'completed'),
             answer,
             request: calls[0] ? toolRequest(calls[0].name, calls[0].arguments) : undefined,
         };
@@ -218,14 +227,31 @@ export function headers(keyEnv, claude = false) {
     }
     return result;
 }
-export async function request(url, init) {
+function requestId(headers) {
+    // A response object ID is not a request ID. Never persist free-form header values.
+    const value = headers.get('x-request-id') ?? headers.get('request-id');
+    if (!value || !/^(?:(?:req_)?[a-fA-F0-9]{32}|req_01[A-Za-z0-9]{20,30})$/.test(value))
+        return null;
+    try {
+        guard(value);
+        return value;
+    }
+    catch {
+        return null;
+    }
+}
+export async function request(url, init, trace) {
     const res = await fetch(url, { ...init, redirect: 'error', credentials: 'omit' });
+    if (trace)
+        trace.providerRequestId = requestId(res.headers);
     if (!res.ok) {
         await res.body?.cancel();
         if (res.status === 429)
             throw new RateLimit(res.headers.get('retry-after'));
         throw new Refusal('HTTP_' + res.status);
     }
+    if (trace)
+        trace.stage = 'response';
     const reader = res.body?.getReader();
     check(reader, 'RESPONSE_MISSING');
     const parts = [];
@@ -272,12 +298,23 @@ export async function probe(m) {
     }
     throw new Refusal('MODEL_PAGE_LIMIT');
 }
-export function prepare(req) {
+// Expose the envelope separately so semantic workers can account for usage
+// even when the answer, message blocks or extraction schema are invalid.
+export function prepareCompletion(req) {
     const { m } = req;
     const adapter = adapters[m.wire];
     const payload = JSON.stringify(adapter.body(req));
     const auth = headers(m.keyEnv, m.wire === 'anthropic');
-    return async (signal) => adapter.decode(await request(m.endpoint + adapter.path, { method: 'POST', headers: auth, body: payload, signal }));
+    return async (signal, trace) => {
+        const raw = await request(m.endpoint + adapter.path, {
+            method: 'POST', headers: auth, body: payload, signal,
+        }, trace);
+        return { usage: raw.usage, decode: () => adapter.decode(raw) };
+    };
+}
+export function prepare(req) {
+    const call = prepareCompletion(req);
+    return async (signal) => (await call(signal)).decode();
 }
 export function web(c, b) {
     check(c.mode === 'approved' && b.external && b.query && c.search && b.sources.includes('web'), 'SEARCH_UNAVAILABLE');

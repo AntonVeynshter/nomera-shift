@@ -93,6 +93,31 @@ export class Refusal extends Error {}
 export function check(value: unknown, reason: string): asserts value {
   if (!value) throw new Refusal(reason)
 }
+export type SemanticStage = 'preflight' | 'transport' | 'response' | 'usage' | 'decode' | 'validate' | 'publish'
+export type SemanticTrace = { stage: SemanticStage; providerRequestId: string | null }
+
+// Only internal refusals have trusted codes. Provider and parser exceptions can
+// contain input text, credentials and arbitrary error.code values.
+function semanticCode(stage: SemanticStage, e: unknown, kind: 'embed' | 'extract') {
+  if (e instanceof Refusal && /^(?:HTTP_[1-5]\d\d|[A-Z][A-Z_]{1,63})$/.test(e.message)) return e.message
+  if (e instanceof Error && ['TimeoutError', 'AbortError'].includes(e.name)) return 'PROVIDER_TIMEOUT'
+  if (stage === 'transport') return 'PROVIDER_UNAVAILABLE'
+  if (stage === 'response') return 'INVALID_RESPONSE'
+  if (stage === 'usage') return 'USAGE_UNCERTAIN'
+  if (stage === 'decode') {
+    if (e instanceof SyntaxError) return 'INVALID_JSON'
+    if (e instanceof z.ZodError) return kind === 'extract' ? 'INVALID_EXTRACTION' : 'INVALID_VECTOR'
+  }
+  return 'OPERATION_FAILED'
+}
+export class SemanticFailure extends Refusal {
+  readonly detail: SemanticTrace & { run: string; code: string }
+  constructor(run: string, trace: SemanticTrace, error: unknown, kind: 'embed' | 'extract') {
+    const code = semanticCode(trace.stage, error, kind)
+    super(code)
+    this.detail = { run, code, ...trace }
+  }
+}
 export function reason(e: unknown) {
   if (e instanceof Refusal) return e.message
   if (e instanceof z.ZodError) return 'INVALID_INPUT'

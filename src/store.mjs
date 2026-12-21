@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
 import { addresses, notice } from './workers/addresses.mjs';
-import { recordHolderWork } from './workers/assignment-view.mjs';
+import { recordHolderWork, renewalMessage, renewalConflict } from './workers/assignment-view.mjs';
 import { recordNextUpdate } from './next-update.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { createSqliteClient } from './sqlite-client.mjs';
@@ -778,7 +778,7 @@ function createStore(options = {}, snapshotOnly = false) {
       fail('RENEWAL_NUMBER_UNKNOWN', 'The retained assignment has no valid renewal number; preserve it for explicit migration.');
     }
     if (actualRenewalNumber !== expectedRenewalNumber) {
-      fail('RENEWAL_CONFLICT', 'The assignment was renewed after the original counter was observed.',
+      fail('RENEWAL_CONFLICT', renewalMessage(expectedRenewalNumber, actualRenewalNumber),
         { expectedRenewalNumber, actualRenewalNumber,
           ...(hookCache?.priorDispatch === 'none'
             ? { effect: 'absent', currentAttemptEffect: 'absent', retryable: false } : {}) });
@@ -1268,7 +1268,8 @@ function createStore(options = {}, snapshotOnly = false) {
     const primaryError = owns('primaryError') ? cause.primaryError : cause;
     const failure = new StoreError(renewalGuardFailed ? cause.code : 'COMMIT_UNCONFIRMED',
       renewalGuardFailed
-        ? 'The original renewal outcome is unknown after its fence failed; retain the same request ID and observed counter.'
+        ? (cause.code === 'RENEWAL_CONFLICT' && renewalConflict(cause.details, true).message) ||
+          'Original renewal outcome unknown. Keep the original request ID and observed counter.'
         : 'No authoritative receipt confirmed this commit; inspect the same request ID before another write.', {
         ...(renewalGuardFailed ? copy(cause.details ?? {}) : {}),
         requestId, digest, operation: hookCache.intent?.operation ?? null,

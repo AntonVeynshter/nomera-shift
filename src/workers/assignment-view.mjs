@@ -1,4 +1,39 @@
 import { assignmentConfirmationTimes, assignmentTimeMs, holderUuid, leaseFacts } from '../roles.mjs';
+// A caller-supplied request ID may refer to a lost reply. Missing original
+// operands cannot be recovered by looking up today's assignment.
+export function missingRenewalFences(requestId, flags) {
+    const missing = ['revision', 'assignment', 'generation']
+        .filter((name) => flags[name] === undefined)
+        .map((name) => '--' + name);
+    const message = 'Missing ' + missing.join(', ') + ' with --request-id. Counter not checked. ' +
+        'For a new renewal copy assignment.renewalNumber from task show (0 stays 0). ' +
+        'For a lost reply inspect request show and preserve the original ID and all operands.';
+    return ['REQUEST_REPLAY_UNAVAILABLE', message, {
+            requestId, dispatched: false, indeterminate: true, reason: 'RENEWAL_FENCES_REQUIRED', missing,
+        }];
+}
+export function renewalMessage(supplied, stored) {
+    const direction = supplied > stored ? 'ahead of' : 'behind';
+    return 'Supplied renewal number ' + supplied + ' is ' + direction + ' assignment.renewalNumber ' + stored +
+        '. A fresh renewal takes the observed value without incrementing it.';
+}
+export function renewalConflict(details, uncertain = field(details, 'indeterminate') === true) {
+    const supplied = field(details, 'expectedRenewalNumber');
+    const stored = field(details, 'actualRenewalNumber');
+    if (typeof supplied !== 'number' || typeof stored !== 'number' || supplied === stored ||
+        !Number.isSafeInteger(supplied) || !Number.isSafeInteger(stored) || supplied < 0 || stored < 0)
+        return {};
+    return {
+        message: renewalMessage(supplied, stored) + (uncertain
+            ? ' Original outcome unknown. Inspect request show and keep the original ID and operands.' : ''),
+        details: {
+            expectedRenewalNumber: supplied,
+            actualRenewalNumber: stored,
+            ...(uncertain && { indeterminate: true, effect: 'unknown' }),
+            ...(field(details, 'currentAttemptEffect') === 'absent' && { currentAttemptEffect: 'absent' }),
+        },
+    };
+}
 const workActions = new Set([
     'comment', 'question_resolve', 'handoff', 'launch',
     'wait', 'resume', 'technical_review', 'finish',

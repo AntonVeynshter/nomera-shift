@@ -201,3 +201,62 @@ test('Filtered discovery explains disabled input even when shortened and never e
   }
   assert.equal(existsSync(mark), false)
 })
+
+test('A supplied renew ID with no generation identifies the missing operand before comparing the counter', async t => {
+  const f = await example(t)
+  const { requestId, expectedRevision, assignmentId } = f.fence('build')
+  const before = f.store.getTask('build')
+  const reply = await f.cli(['task', 'renew', 'build', '--revision', String(expectedRevision),
+    '--assignment', assignmentId!, '--request-id', requestId, '--renewal-number', '1',
+    '--progress', 'Checked file', '--evidence', 'test.log'])
+  t.diagnostic(JSON.stringify({ code: reply.error.code, message: reply.error.message }))
+  assert.equal(reply.error.code, 'REQUEST_REPLAY_UNAVAILABLE')
+  assert.equal(reply.error.details.indeterminate, true)
+  assert.equal(reply.error.details.dispatched, false)
+  assert.equal(reply.error.details.reason, 'RENEWAL_FENCES_REQUIRED')
+  assert.deepEqual(reply.error.details.missing, ['--generation'])
+  assert.match(reply.error.message, /--generation/)
+  assert.match(reply.error.message, /assignment\.renewalNumber/)
+  assert.equal(f.store.getRequest(requestId), null)
+  assert.deepEqual(f.store.getTask('build'), before)
+})
+
+for (const channel of ['CLI', 'MCP']) {
+  test(channel + ' explains a future renewal counter and an exact replay renews only once', async t => {
+    const f = await example(t)
+    const rpc = await f.mcp()
+    const before = f.store.getTask('build')
+    const { expectedRevision, assignmentId, assignmentGeneration, expectedRenewalNumber } = f.fence('build')
+    assert.equal(expectedRenewalNumber, 0)
+    const call = (requestId: string, renewalNumber: number) => channel === 'CLI'
+      ? f.cli(['task', 'renew', 'build', '--request-id', requestId, '--revision', String(expectedRevision),
+        '--assignment', assignmentId!, '--generation', String(assignmentGeneration),
+        '--renewal-number', String(renewalNumber), '--progress', 'Checked file', '--evidence', 'test.log'])
+      : rpc(TASK_OPERATION_REGISTRY.renew.mcp.name, {
+        taskId: 'build', requestId, expectedRevision, assignmentId, assignmentGeneration, renewalNumber,
+        progress: 'Checked file', evidence: 'test.log',
+      })
+    const wrong = f.fence('build').requestId
+    const reply = await call(wrong, 1)
+    t.diagnostic(JSON.stringify({ code: reply.error?.code, message: reply.error?.message }))
+    assert.equal(reply.error.code, 'RENEWAL_CONFLICT')
+    assert.equal(reply.error.details.expectedRenewalNumber, 1)
+    assert.equal(reply.error.details.actualRenewalNumber, 0)
+    assert.equal(reply.error.details.indeterminate, true)
+    assert.equal(reply.error.details.effect, 'unknown')
+    assert.equal(reply.error.details.currentAttemptEffect, 'absent')
+    assert.match(reply.error.message, /assignment\.renewalNumber/)
+    assert.match(reply.error.message, /ahead/)
+    assert.equal(f.store.getRequest(wrong), null)
+    assert.deepEqual(f.store.getTask('build'), before)
+    const id = f.fence('build').requestId
+    const committed = await call(id, 0)
+    assert.equal(committed.ok, true, JSON.stringify(committed))
+    const after = f.store.getTask('build')
+    assert.equal(after.assignment?.renewalNumber, 1)
+    assert.equal(after.revision, before.revision)
+    assert.equal((await call(id, 0)).replayed, true)
+    assert.equal((await call(id, 1)).error.code, 'REQUEST_ID_CONFLICT')
+    assert.deepEqual(f.store.getTask('build'), after)
+  })
+}

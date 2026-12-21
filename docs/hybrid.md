@@ -160,6 +160,21 @@ The estimates cover stored fragments, a single search phrase and proposed links,
 
 For approved vector search, run `knowledge embed` until `hasMore` is false, then `knowledge encode --input '{"q":"trailing newline"}'` for that exact phrase. Both operations can call a provider. Repeat the local `hybrid` search with the same phrase. Use `extract` separately for inferred edges. Check `ai expenses` for charges and outstanding holds.
 
+### Backfill an existing project
+
+1. Check the [operator prerequisites](workers.md#authorize-a-worker) with the owner. `USAGE_NOT_CONFIGURED` blocks both estimates. Preserve existing sources, limits, prices, roles, explicit file permissions and unresolved charges. The trusted policy file must be outside the project root and source grants. A key alone grants no permission. Configuring the worker clears its stop flag, so coordinate with the operator before any configuration change.
+2. Select separate provider IDs and current tariffs for the embedding and extraction models. For OpenAI, select the Responses wire for both. Embeddings use the embeddings endpoint. Extraction requires strict structured outputs on the selected model. A rejected schema never triggers a fallback request. The Responses extraction contract is independent of the worker report format. Other extraction adapters retain the array contract.
+3. Review both estimates to the final page. `denied` counts distinct rejected pending fragment hashes across the scan, including repeats across records only once. An estimate can include unapproved hashes for review. Its batch ceiling can include those fragments. Never approve the list wholesale. Review each exact source span and its data classification separately for each operation. Each grant list accepts at most 2,048 hashes and the entire policy must fit in 262,144 bytes. Use smaller reviewed groups if necessary.
+4. Check `ai expenses --input '{"role":"knowledge-manager"}'` with the configured role and inspect active limits and holds. Each call reserves the maximum for its request. Check project, role, provider family, operation and memory ceilings, rate limits and ledger capacity. Process one approved batch at a time. Embeddings accept up to 16 inputs per batch subject to size limits. Extraction sends one unique passage per call. Check `hasMore`, `denied`, costs and results before continuing. An exhausted grant list can leave denied work even when `hasMore` is false.
+5. Check the graph with and without `hypotheses`. Each proposed endpoint combines a type with a verbatim source span. Unsupported spans invalidate the answer. A valid empty edge list is cached. An empty response is an error. Existing healthy cache entries and unresolved charge keys survive this wire change.
+
+### Investigate a failed request
+
+Use the `run` in the error with `ai results --input '{"id":"RUN_UUID"}'`. Inspect the run error and the attempt's `stage`, `error`, `providerRequestId`, `state` and `spent`. Only recognized opaque request headers are retained. The ID can be null. Older attempts can lack these fields.
+
+- A `failed` run with a `measured` attempt has priced usage even if decoding, validation or cache publication failed. No rejected edges are cached. An explicit fresh extraction of a missing fragment can cost money again.
+- An `unknown` attempt with no reliable usage retains its hold. A repeated request for the same fragment in the same space is blocked by `UNRESOLVED_CHARGES`. Preserve the model space, request evidence and hold until the operator can reconcile with provider evidence. Never rotate versions to bypass a hold.
+
 ## Troubleshooting
 
 | Observation | Next check |

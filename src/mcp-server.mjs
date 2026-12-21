@@ -1,5 +1,5 @@
 import { gameAdvice } from './workers/game-diagnostics.mjs';
-import { assignmentStatus, inlineAssignmentStatus } from './workers/assignment-view.mjs';
+import { assignmentStatus, inlineAssignmentStatus, renewalConflict } from './workers/assignment-view.mjs';
 import { compact as compactDirectives, withNotices } from './workers/directive-view.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -2726,6 +2726,14 @@ function taskOperationError(error, { input, outcome, dispatched, intentCompared,
       ...(!outcome && code === 'TASK_OPERATION_INPUT_INVALID' && typeof error.details?.field === 'string'
         ? { field: error.details.field } : {}) },
   };
+  if (!outcome && !journal && dispatched && input?.operation === 'renew' &&
+      code === 'RENEWAL_CONFLICT' && error instanceof StoreError) {
+    // Limit this hint to validated counters. Never forward a raw backend error
+    // or drop recovery identifiers to make the explanation fit.
+    const hint = renewalConflict(error.details);
+    const detailed = textResult({ ...payload, error: { code, ...hint } }, true);
+    if (taskMutationResultFits(detailed, rpcId)) return detailed;
+  }
   let result = textResult(payload, true);
   if (taskMutationResultFits(result, rpcId)) return result;
   if (journal || outcome?.result && Object.hasOwn(outcome.result, 'target')) {

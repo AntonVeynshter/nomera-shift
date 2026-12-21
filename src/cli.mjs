@@ -35,6 +35,7 @@ import { ROLE_POLICY_CLI_OPTIONS, isRolePolicyAction, normalizeRolePolicyCLI, ro
 import { taskReceiptFacts, formatTaskReceipt, projectCommittedRequest, projectMatchedTaskCommit, committedTaskFacts, compactTaskFailure } from './task-receipt.mjs';
 import { TASK_OPERATION_REGISTRY, normalizeTaskOperationCLI, normalizeTaskOwnerContextCLI, dispatchTaskOperation, authorizeTaskOperation, inspectFinalRelease, isDefiniteTaskRefusal, storedTextRefusal } from './task-operations.mjs';
 import { normalizeRequestPageCLI, readRequestReceiptPage, requestPageFailure } from './request-receipt-page.mjs';
+import { missingRenewalFences } from './workers/assignment-view.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -398,7 +399,7 @@ function contextFor(store, action, id, flags, actor, requestId, task, fences, { 
   const needsFence = ['claim', 'takeover', 'reassign', 'review', 'author-accept'].includes(action) || HOLDER_MUTATIONS.has(action);
   if (!replay && action === 'renew' && priorDispatch !== 'none' &&
       (explicitRevision === undefined || explicitAssignment === undefined || explicitGeneration === undefined)) {
-    requireReplayOperands({ fingerprint: { requestId } }, 'renewal fences');
+    fail(...missingRenewalFences(requestId, flags));
   }
   let observed = replay ? null : typeof task === 'function' ? task() : task;
   if (!replay && id !== null && needsFence && !observed &&
@@ -944,7 +945,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       ok: true, version: VERSION, kind: 'task-renew-help',
       usage: ['nomera-shift task renew ID --renewal-number N --progress TEXT --evidence REF [--next TEXT]'],
       globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID --generation N',
-      fences: 'The original observed renewal number is required: a nonnegative safe integer. Preserve the observed revision, assignment ID and generation.',
+      fences: 'Copy assignment.renewalNumber from task show without incrementing it (0 stays 0). Supply --revision, --assignment and --generation with --request-id.',
       replay: 'Retain the same request ID, identity, operands and original renewal number after a lost reply. Never substitute the current counter to retry.',
       behavior: 'Store returns the committed renewal number and expiry. A fresh renewal advances its independent counter without a task revision or journal event.',
     });

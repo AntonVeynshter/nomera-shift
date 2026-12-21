@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { admin, bytes, check, digest, guard, integer, reason } from './core.mjs';
+import { admin, bytes, check, digest, guard, integer, reason, SemanticFailure } from './core.mjs';
 import { knowledge } from './knowledge.mjs';
 import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs';
 const actions = {
@@ -174,6 +174,8 @@ export async function invoke(p, actor, scope, args, fits, mcp = false) {
         return bounded({ ok: true, ...result }, fits, offset, snapshot, recall);
     }
     catch (e) {
+        if (e instanceof SemanticFailure)
+            return { ok: false, error: e.detail };
         return { ok: false, error: { code: e instanceof SyntaxError ? 'INVALID_JSON' : reason(e) } };
     }
 }

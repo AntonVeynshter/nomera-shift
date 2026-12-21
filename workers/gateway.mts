@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { admin, bytes, check, digest, guard, integer, reason, type Actor, type Profile } from './core.mjs'
+import { admin, bytes, check, digest, guard, integer, reason, SemanticFailure, type Actor, type Profile } from './core.mjs'
 import { knowledge } from './knowledge.mjs'
 import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs'
 
@@ -178,6 +178,7 @@ export async function invoke(
     const recall = action === 'recall' ? { project: p.projectId, caller: actor.sessionUuid, data } : undefined
     return bounded({ ok: true, ...result }, fits, offset, snapshot, recall)
   } catch (e) {
+    if (e instanceof SemanticFailure) return { ok: false, error: e.detail }
     return { ok: false, error: { code: e instanceof SyntaxError ? 'INVALID_JSON' : reason(e) } }
   }
 }

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { openLedger, validateUsageProfile, sanitizeEvent } from '../usage-ledger.mjs'
 import { estimateEventCost } from '../usage-cost.mjs'
 import { metric, normalizeUsage } from '../usage-normalize.mjs'
-import { atomic, check, digest, execute, guard, now, row, rows, type DB, type Profile } from './core.mjs'
+import { atomic, check, digest, execute, guard, now, row, rows, type DB, type Profile, type SemanticTrace } from './core.mjs'
 import { budget, type Provider, type Policy, type Binding } from './policy.mjs'
 
 type Budget = z.output<typeof budget>
@@ -398,6 +398,15 @@ function usage(p: Profile, a: Attempt, m: Provider, r: Run, raw: object, picture
   guard(event)
   return { event, spent: micro(estimate.amount) + pictures * m.imageFee + m.requestFee }
 }
+// The existing side table keeps old ledgers readable without an ALTER or
+// reconfiguration. Preserve reconciliation evidence in its own column.
+export function recordTrace(db: DB, attempt: string, trace: SemanticTrace, error: string | null) {
+  set(db, 'semantic:' + attempt, JSON.stringify({
+    stage: error ? trace.stage : null,
+    providerRequestId: trace.providerRequestId,
+    error,
+  }))
+}
 // Settle counters and save the validated continuation in one usage-ledger transaction.
 export function settle(
   db: DB,
@@ -408,6 +417,7 @@ export function settle(
   raw: object | null,
   images: number,
   save: () => void,
+  trace?: SemanticTrace,
 ) {
   atomic(db, () => {
     const a = row<Attempt>(db, 'SELECT * FROM worker_attempts WHERE id=?', aId)
@@ -431,6 +441,7 @@ export function settle(
       )
     }
     execute(db, "UPDATE worker_attempts SET state='measured',spent=? WHERE id=?", spent, a.id)
+    if (trace) recordTrace(db, a.id, trace, spent > a.hold ? 'PRICE_OVERRUN' : null)
     if (spent > a.hold) {
       set(db, 'overrun', '1')
       execute(db, "UPDATE worker_runs SET state='failed',error='PRICE_OVERRUN' WHERE id=?", r.id)
@@ -451,14 +462,24 @@ export function expenses(db: DB, c: Policy, b: Binding, m: Provider) {
   }
 }
 export function history(db: DB, run?: string) {
-  const events = rows<Attempt & { record: string | null }>(
+  const events = rows<Attempt & { record: string | null; trace: string | null }>(
     db,
-    `SELECT a.*,r.json AS record FROM worker_attempts a
-    LEFT JOIN records r ON r.id='worker:'||a.id ` +
+    `SELECT a.*,r.json AS record,t.value AS trace FROM worker_attempts a
+    LEFT JOIN records r ON r.id='worker:'||a.id
+    LEFT JOIN worker_state t ON t.key='semantic:'||a.id ` +
       (run ? 'WHERE a.run=? ORDER BY a.at' : 'ORDER BY a.at DESC LIMIT 50'),
     ...(run ? [run] : []),
   )
-  return events.map(({ record, ...a }) => {
+  return events.map(({ record, trace, ...attempt }) => {
+    const a = { ...attempt }
+    if (trace) {
+      const { stage, providerRequestId, error } = JSON.parse(trace) as {
+        stage: SemanticTrace['stage'] | null
+        providerRequestId: string | null
+        error: string | null
+      }
+      Object.assign(a, { stage, providerRequestId, error })
+    }
     if (!record) return a
     const { metrics, model, provider } = JSON.parse(record) as {
       metrics: Record<string, { value: string | null; quality: string }>
