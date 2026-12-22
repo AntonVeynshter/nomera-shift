@@ -3,6 +3,7 @@ import { hostname } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { requireExecutionBudget } from './execution-context.mjs';
 import { createAdvisoryTickClock } from './sqlite-admission-clock.mjs';
+import { pidLiveness } from './sqlite-g/pid-liveness.mjs';
 
 // Advisory state shares the selected SQLite authority. It is not a task lease
 // or an event counter, and disappears when no registered writers remain.
@@ -233,8 +234,7 @@ export function createSqliteWriterAdmission(db, { error: fail, setBusyTimeout })
       }
       if (!expired && ticket.host === HOST && ticket.pid !== process.pid && mono - observed.probedAt >= 10) {
         observed.probedAt = mono;
-        try { process.kill(ticket.pid, 0); }
-        catch (cause) { observed.dead = expired = errorCode(cause) === 'ESRCH'; }
+        observed.dead = expired = pidLiveness(ticket.pid) === 'dead';
       }
       if (expired) stale.set(ticket.id, signature);
       else {

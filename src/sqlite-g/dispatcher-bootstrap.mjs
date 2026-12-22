@@ -1,4 +1,4 @@
-// Darwin-only transient launcher custody. This process never admits writers,
+// Transient launcher custody on macOS and Linux. This process never admits writers,
 // opens databases, or owns a launch marker. The fixed dispatcher alone adopts it.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +31,7 @@ function report(outcome, reason = null) {
   return { protocol: REPORT_PROTOCOL, identity, outcome, dispatcherPid, reason };
 }
 async function launch() {
-  if (process.platform !== 'darwin' || args.length !== 7 || !validPid(creatorPid)) throw new Error('bootstrap-arguments');
+  if (process.platform === 'win32' || args.length !== 7 || !validPid(creatorPid)) throw new Error('bootstrap-arguments');
   const [endpoint, scope, idleText, markerPath, claimPath, token, deadlineText] = args;
   validateScope(scope);
   const idleMs = Number(idleText);
@@ -48,7 +48,8 @@ async function launch() {
   }
   if (process.ppid !== creatorPid) throw new Error('bootstrap-parent-changed');
   // Qualified Node 24.22.0 on Darwin uses the same mach_continuous_time-based
-  // uv_hrtime in both processes. This is the original absolute deadline.
+  // uv_hrtime in both processes. Linux uses the system-wide CLOCK_MONOTONIC.
+  // This is the original absolute deadline.
   if (process.hrtime.bigint() >= deadlineNs) return report('not-spawned', 'G_LAUNCH_EXPIRED');
   attempted = true;
   let child;

@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PROTOCOL, isUuid, validateScope, withProtocolNamespace } from './protocol.mjs';
+import { pidLiveness } from './pid-liveness.mjs';
 import { classifyMarkerName, isUnixSocketIdentity, sameUnixSocketIdentity } from './generation-eligibility.mjs';
 
 const ENTRY = fileURLToPath(new URL('./dispatcher-entry.mjs', import.meta.url));
@@ -22,8 +23,7 @@ function checkDeadline(deadlineNs) {
 function validPid(pid) { return Number.isSafeInteger(pid) && pid > 0; }
 function pidState(pid) {
   if (!validPid(pid)) return 'unknown';
-  try { process.kill(pid, 0); return 'alive'; }
-  catch (error) { return error.code === 'ESRCH' ? 'dead' : 'unknown'; }
+  return pidLiveness(pid);
 }
 async function readRecord(file) {
   let handle;
@@ -195,7 +195,7 @@ async function recoverUnixSocket({ recovery, markerPath, claimPath, token, endpo
 const BOOTSTRAP = fileURLToPath(new URL('./dispatcher-bootstrap.mjs', import.meta.url));
 const BOOTSTRAP_PROTOCOL = 'shift-g-bootstrap/1';
 
-async function launchDarwinBootstrap({ endpoint, scope, idleMs, markerPath, claimPath, token, deadlineNs }) {
+async function launchUnixBootstrap({ endpoint, scope, idleMs, markerPath, claimPath, token, deadlineNs }) {
   const args = [endpoint, scope, String(idleMs), markerPath, claimPath, token, deadlineNs.toString()];
   const identity = createHash('sha256').update(JSON.stringify([BOOTSTRAP_PROTOCOL, ...args, process.pid])).digest('hex');
   const diagnostic = {
@@ -442,8 +442,10 @@ export async function tryLaunchDispatcher({
         checkDeadline(deadlineNs);
       }
       spawnAttempted = true;
-      if (process.platform === 'darwin') {
-        const launch = await launchDarwinBootstrap({ endpoint, scope, idleMs, markerPath, claimPath, token, deadlineNs });
+      // A dispatcher spawned directly by this Worker becomes an uncollected zombie
+      // when it outlives the Worker. The bootstrap hands it to init instead.
+      if (process.platform !== 'win32') {
+        const launch = await launchUnixBootstrap({ endpoint, scope, idleMs, markerPath, claimPath, token, deadlineNs });
         progress.bootstrap = launch.diagnostic;
         if (launch.noDispatcher) {
           spawnFailed = true;
@@ -454,7 +456,7 @@ export async function tryLaunchDispatcher({
           progress.launched = true;
           progress.pid = launch.pid;
         }
-        if (!launch.verified) cleanupErrors.push('Darwin dispatcher handoff remains uncertain');
+        if (!launch.verified) cleanupErrors.push('Dispatcher handoff remains uncertain');
         if (progress.launched) {
           // Publish the actual dispatcher PID, including a valid report followed
           // by an uncertain bootstrap outcome. The bootstrap PID is never owner.

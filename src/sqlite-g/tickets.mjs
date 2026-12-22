@@ -7,6 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { validateTicketCustody, beginTicketCustody, sealTicketCustody,
   beginTicketRemoval, restoreTicketCustody, finishTicketCustody } from './ticket-custody.mjs';
+import { pidLiveness } from './pid-liveness.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PROTOCOL = 'shift-d-ticket/1';
@@ -79,8 +80,7 @@ function knownTicketBody(item, text) {
     && UUID.test(value.owner);
 }
 function absentPid(pid) {
-  try { process.kill(pid, 0); return false; }
-  catch (error) { return error.code === 'ESRCH'; }
+  return pidLiveness(pid) === 'dead';
 }
 
 // The queue is advisory: expiry can stop waiting behind a stale ticket, but
