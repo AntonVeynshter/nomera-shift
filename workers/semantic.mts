@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
-  atomic, check, digest, execute, integer, reload, row, SemanticFailure,
+  atomic, check, digest, execute, integer, reload, row, rows, SemanticFailure,
   type SemanticTrace, type DB, type Profile,
 } from './core.mjs'
 import { runtime } from './controls.mjs'
@@ -36,6 +36,9 @@ const args = z.strictObject({
   kind: z.enum(['embed', 'extract']).optional(),
   q: z.string().min(1).max(4096).optional(),
   batch: integer(16, 1).default(8),
+  approved: z.boolean().default(false),
+  documents: integer(4096, 1).optional(),
+  after: z.string().min(1).max(400).optional(),
 })
 // Also part of the persisted cache and charge key. Keep it stable for existing
 // hypotheses and unresolved sends, including those from before structured output.
@@ -163,6 +166,9 @@ export async function semantic(db: DB, p: Profile, action: string, input: unknow
   const dry = action === 'estimate',
     kind = dry ? (f.kind ?? 'embed') : action === 'extract' ? 'extract' : 'embed'
   check(!f.kind || dry, 'INVALID_OPERATION')
+  check(dry || (!f.approved && !f.documents && !f.after), 'INVALID_OPERATION')
+  check(!f.after || f.documents, 'INVALID_PAGE')
+  check(!f.q || (!f.approved && !f.documents), 'INVALID_QUERY')
   check(action === 'encode' ? !!f.q : !f.q || (dry && kind === 'embed'), 'INVALID_QUERY')
   check(available(db), 'BUILD_REQUIRED')
   const log = ledger(p)
@@ -211,7 +217,9 @@ export async function semantic(db: DB, p: Profile, action: string, input: unknow
           /\S+@\S+\.\S+|\+\d[\d ()-]{7,}|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b/i.test(part.body))
       ) return 'unapproved'
     }
-    let damaged = 0
+    let damaged = 0,
+      unapproved = 0
+    let nextAfter: string | null = null
     const accept = (part: Part, stored?: { result?: unknown; seal?: unknown }) => {
       if (distinct.has(part.hash) || rejected.has(part.hash)) return
       // Count denied hashes even beyond this batch. Avoid opening sources or
@@ -236,8 +244,9 @@ export async function semantic(db: DB, p: Profile, action: string, input: unknow
       const reason = blocked ?? restriction(part)
       if (reason) {
         rejected.add(part.hash)
-        // Retain reviewable hashes in estimates. A dry run confers no authority.
-        if (!dry || reason === 'sensitive') return
+        // Retain reviewable hashes in the ordinary estimate. A dry run confers no authority.
+        // An approved estimate prices only what a paid step would send, damaged entries included.
+        if (!dry || f.approved || reason === 'sensitive') return
       }
       distinct.set(part.hash, part)
       if (stored) damaged++
@@ -248,19 +257,54 @@ export async function semantic(db: DB, p: Profile, action: string, input: unknow
     } else {
       // Exhaust cheap misses before validating existing results. In particular,
       // filling a cold index must not decode every earlier batch on every pass.
+      // On a large corpus almost every fragment is unapproved. Opening, parsing and
+      // checking those documents exhausted the operation budget before any dispatch.
+      // Select approved hashes through the fragment index and count the rest in SQLite.
+      const narrow = m.wire !== 'local' && (!dry || f.approved)
+      const approved = JSON.stringify([...grants])
+      const from = f.after ?? ''
+      let until: string | undefined
+      if (f.documents) {
+        const page = rows(
+          db,
+          'SELECT DISTINCT id FROM memory_parts WHERE id>? ORDER BY id LIMIT ?',
+          from,
+          f.documents + 1,
+        )
+        if (page.length > f.documents) nextAfter = until = String((page[f.documents - 1] as { id: string }).id)
+      }
+      const window = f.documents ? ' AND p.id>?' + (until === undefined ? '' : ' AND p.id<=?') : ''
+      const bounds = f.documents ? [from, ...(until === undefined ? [] : [until])] : []
       for (const existing of [false, true]) {
         const sql = existing
           ? `SELECT p.id,p.hash,p.body,m.result,m.seal FROM memory_parts p
-               JOIN memory_cache m ON p.hash=m.hash AND m.space=? ORDER BY p.id,p.ord`
-          : `SELECT p.id,p.hash,p.body FROM memory_parts p
-               LEFT JOIN memory_cache m ON p.hash=m.hash AND m.space=? WHERE m.hash IS NULL
-               ORDER BY p.id,p.ord`
-        for (const x of db.prepare(sql).iterate(space)) {
+               JOIN memory_cache m ON p.hash=m.hash AND m.space=? WHERE 1 ${window} ORDER BY p.id,p.ord`
+          : narrow
+            ? `SELECT p.id,p.hash,p.body FROM json_each(?) g CROSS JOIN memory_parts p ON p.hash=g.value
+                 LEFT JOIN memory_cache m ON p.hash=m.hash AND m.space=? WHERE m.hash IS NULL ${window}
+                 ORDER BY p.id,p.ord`
+            : `SELECT p.id,p.hash,p.body FROM memory_parts p
+                 LEFT JOIN memory_cache m ON p.hash=m.hash AND m.space=? WHERE m.hash IS NULL ${window}
+                 ORDER BY p.id,p.ord`
+        const params = [...(narrow && !existing ? [approved] : []), space, ...bounds]
+        for (const x of db.prepare(sql).iterate(...params)) {
           accept({ id: String(x.id), hash: String(x.hash), body: String(x.body) }, existing ? x : undefined)
         }
       }
+      if (narrow)
+        unapproved = Number(
+          (row(
+            db,
+            `SELECT count(DISTINCT p.hash) n FROM memory_parts p
+               WHERE p.hash NOT IN (SELECT value FROM json_each(?))
+               AND NOT EXISTS (SELECT 1 FROM memory_cache m WHERE m.space=? AND m.hash=p.hash) ${window}`,
+            approved,
+            space,
+            ...bounds,
+          ) as { n: number }).n,
+        )
     }
-    const denied = rejected.size
+    const denied = rejected.size + unapproved
     const pending = [...distinct.values()]
     const overhead = kind !== 'extract' ? 0 : 256 + (m.wire === 'openai'
       ? Buffer.byteLength(instructions) + Buffer.byteLength(JSON.stringify(extractionSchema))
@@ -291,6 +335,7 @@ export async function semantic(db: DB, p: Profile, action: string, input: unknow
         batches: batches.length,
         maxMicros: batches.length * ceiling,
         networkRequests: 0,
+        ...(f.documents && { nextAfter }),
         hashes: pending.map((x) => x.hash),
       }
     permission(c, b, m)

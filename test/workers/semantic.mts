@@ -1,6 +1,8 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import { digest } from '../../src/workers/core.mjs'
+import { loadProject } from '../../src/profile-composition.mjs'
 import { setup } from './mock.mts'
 import { toolsForCaller } from '../../src/workers/gateway.mjs'
 
@@ -299,6 +301,96 @@ test('Existing local memory needs approved accounting, per-operation grants and 
   assert.equal(costs.spent, 768)
   assert.equal(costs.held, 0)
   t.diagnostic(JSON.stringify({ bulk: true, requests: f.calls.length, spent: costs.spent, held: costs.held }))
+})
+
+test('A paid step never opens unapproved documents and an estimate can be paged', async t => {
+  const f = await project(t, [examples[1][0]])
+  const texts = Array.from({ length: 12 }, (_, i) => `Unapproved passage number ${i}.`)
+  for (const [i, summary] of texts.entries()) {
+    const item = { id: 'noise-' + String(i).padStart(2, '0'), title: summary, category: 'procedure', summary, source: 'log' }
+    assert.equal((await f.k('put', { expected: 0, item })).ok, true)
+  }
+  assert.equal((await f.k('build')).ok, true)
+
+  // Pages cover every reviewable hash exactly once without an authority change.
+  const whole = await f.k('estimate', { kind: 'extract' })
+  assert.equal(whole.missing, 13)
+  assert.equal('nextAfter' in whole, false)
+  const seen: string[] = []
+  let after: string | undefined, pages = 0
+  do {
+    const page = await f.k('estimate', { kind: 'extract', documents: 5, ...(after && { after }) })
+    assert.equal(page.ok, true, JSON.stringify(page))
+    seen.push(...page.hashes)
+    after = page.nextAfter ?? undefined
+    pages++
+  } while (after)
+  assert.equal(pages, 3)
+  assert.deepEqual([...seen].sort(), [...whole.hashes].sort())
+  const approved = await f.k('estimate', { kind: 'extract', approved: true })
+  assert.deepEqual([approved.missing, approved.denied, approved.batches], [1, 12, 1])
+  assert.equal((await f.k('estimate', { after: 'source-0' })).error.code, 'INVALID_PAGE')
+  assert.equal((await f.k('extract', { approved: true })).error.code, 'INVALID_OPERATION')
+
+  // Unreadable bodies prove that selection does not parse the rejected records.
+  const db = new DatabaseSync(loadProject(f.root, { purpose: 'task', capability: 'task' }).dbPath)
+  db.exec("UPDATE knowledge_versions SET doc='not json' WHERE id LIKE 'noise-%'")
+  db.close()
+  f.mock(() => response(JSON.stringify({ edges: [edge('Violin', 'Rosin')] })))
+  const result = await f.k('extract')
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.deepEqual([result.processed, result.denied, result.hasMore], [1, 12, false])
+  assert.equal(f.calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(f.calls), /Unapproved passage/)
+})
+
+test('An approved estimate never prices a damaged entry whose grant was revoked', async t => {
+  const f = await project(t, [examples[0][0], examples[1][0]])
+  const [compass, violin] = examples.map(([text]) => digest(text))
+  const vector = { ...f.c.providers[1], id: 'vectors', priceId: 'vector-price', model: 'text-embedding-3-small' }
+  f.c.providers.push(vector)
+  const prices = f.config.usage.prices
+  prices.push({ ...prices.find((x: { id: string }) => x.id === 'tariff-responses'), id: vector.priceId, model: vector.model })
+  f.update()
+  f.c.bindings[0].models.push(vector.id)
+  const { embed, extract } = f.c.memory = {
+    embed: { ...f.c.memory.extract, model: vector.id, dimensions: 256, grant: [compass] },
+    extract: { ...f.c.memory.extract, grant: [violin] },
+  }
+  await f.configure()
+  f.mock((url) => url.endsWith('/embeddings')
+    ? Response.json({ usage: { prompt_tokens: 12 }, data: [{ index: 0, embedding: Array.from({ length: 256 }, (_, i) => Number(i === 0)) }] })
+    : response('{"edges":[]}'))
+  assert.equal((await f.k('embed')).processed, 1)
+  assert.equal((await f.k('extract')).processed, 1)
+  const db = new DatabaseSync(loadProject(f.root, { purpose: 'task', capability: 'task' }).dbPath)
+  db.exec("UPDATE memory_cache SET seal='bad'")
+  db.close()
+
+  // Damage still covered by a grant stays priced and repairable.
+  for (const [kind, hash] of [['embed', compass], ['extract', violin]]) {
+    const e = await f.k('estimate', { kind, approved: true })
+    assert.deepEqual([e.missing, e.damaged, e.batches, e.denied, e.hashes], [1, 1, 1, 1, [hash]])
+  }
+  embed.grant = []
+  extract.grant = []
+  await f.configure()
+  for (const kind of ['embed', 'extract']) {
+    for (const page of [{}, { documents: 1 }, { documents: 1, after: 'source-0' }]) {
+      const e = await f.k('estimate', { kind, approved: true, ...page })
+      assert.equal(e.ok, true, JSON.stringify(e))
+      assert.deepEqual([e.missing, e.damaged, e.batches, e.maxMicros, e.hashes], [0, 0, 0, 0, []])
+      assert.equal(e.denied, 'documents' in page ? 1 : 2)
+    }
+    const review = await f.k('estimate', { kind })
+    assert.deepEqual([review.missing, review.damaged, review.denied], [2, 1, 2])
+    assert.equal((await f.k(kind)).processed, 0)
+  }
+  assert.equal(f.calls.length, 2)
+  embed.grant = [compass]
+  await f.configure()
+  assert.equal((await f.k('embed')).processed, 1)
+  assert.equal((await f.k('estimate', { kind: 'embed', approved: true })).damaged, 0)
 })
 
 test('A source withdrawn in flight rejects publication while preserving the charge', async t => {
