@@ -50,6 +50,8 @@ export async function fixture(t: TestContext) {
   const path = join(root, init.profile)
   const config = JSON.parse(readFileSync(path, 'utf8'))
   config.knowledge = { enabled: true }
+  // These scenarios admit reviewers by session. Role grants would take precedence.
+  delete config.acceptance.manualReviewerRoleIds
   config.usage = { schemaVersion: 1, sources: [], allowedRoots: [], prices: [] }
   const update = () => writeFileSync(path, JSON.stringify(config))
   update()

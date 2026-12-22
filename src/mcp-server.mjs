@@ -3715,7 +3715,7 @@ function initializationDefinition(mode) {
       type: 'object', properties: {
         id: { type: 'string', pattern: INITIALIZATION_ID_PATTERN },
         ...(mode === 'source-only' ? {} : {
-          team: { type: 'string', enum: ['standard'], description: 'Optional six-role catalogue. Grants no permissions.' },
+          team: { type: 'string', enum: ['standard'], description: 'Optional six-role catalogue. Lets live reviewer holders review work held by others.' },
           artifactRoot: { type: 'string' }, runnerModule: { type: 'string', pattern: '\\S' },
         }),
       }, additionalProperties: false,

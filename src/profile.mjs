@@ -96,7 +96,8 @@ function afterPublication(publication, config, finish) {
   }
 }
 
-// New task projects can start with a role catalogue. No identities or grants are implied.
+// New task projects can start with a role catalogue. The only grant is manual review
+// by a live holder of the reviewer role. No identities are implied.
 function initialRoles(team) {
   if (team === undefined) return undefined;
   requireValue(team === 'standard', 'ARGUMENT_INVALID', 'The only supported team template is standard.');
@@ -104,7 +105,7 @@ function initialRoles(team) {
     { id: 'coordinator', title: 'Coordinator', confirmationIntervalMs: 30 * 60_000,
       instructions: 'Organizer scheduled task: run once every 30 minutes. Read current assignments and recent progress. Check priorities with the project owner, resolve dependencies and assign available work within your authority. Record the next step on the relevant task and end the session.' },
     { id: 'developer', title: 'Developer', instructions: 'Implement changes and record the result, evidence and next step.' },
-    { id: 'reviewer', title: 'Reviewer', instructions: 'Independently check proposed changes against their acceptance criteria.' },
+    { id: 'reviewer', title: 'Reviewer', instructions: 'Independently check proposed changes against their acceptance criteria. Hold a live reviewer assignment while you review and until the task holder has finished. You cannot review a task you hold.' },
     { id: 'tester', title: 'Tester', instructions: 'Test changes in the target environment and record reproducible failures.' },
     { id: 'integrator', title: 'Integrator', instructions: 'Combine approved changes and verify the resulting build.' },
     { id: 'auditor', title: 'Auditor', confirmationIntervalMs: 60 * 60_000,
@@ -141,7 +142,11 @@ export function initializeProject(projectPath, options = {}, runtime, services =
     acceptance: { technicalAcceptance: 'current-holder', authorSessionIds: [] },
     policy: { allowWaitRelease: false },
   };
-  if (roles) profile.roles = roles;
+  if (roles) {
+    profile.roles = roles;
+    // Review needs a live reviewer assignment and never admits the task holder.
+    profile.acceptance.manualReviewerRoleIds = ['reviewer'];
+  }
   if (runnerModule) profile.runner = { module: runnerModule };
   let publication;
   try { publication = writeJsonFile(profileFile, profile, { root, immutable: true, maxBytes: PROFILE_BYTES, operationContext: context }); }

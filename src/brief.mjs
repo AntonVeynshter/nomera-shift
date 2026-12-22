@@ -159,7 +159,9 @@ function manualAdvice(task, view, profile, actor, holder, questions, dependencie
   }
   const reason = review?.decision === 'rejected' ? 'Review rejected. Address feedback. '
     : review ? 'Stale review. ' : '';
-  if (!eligible.length) return reason + 'No eligible manual reviewer. Contact project owner';
+  if (!eligible.length) return reason + (view.reviewers.roleBased && view.reviewers.policy.length
+    ? 'No live reviewer. Another session must claim a reviewer role task'
+    : 'No eligible manual reviewer. Contact project owner');
   return reason + (eligible.includes(uuid(actor)) ? 'task review' : 'Request manual review from an authorized reviewer');
 }
 

@@ -294,6 +294,7 @@ for (const era of ['legacy', 'modern']) {
     const dir = path.join(f.root, '.nomera-shift');
     const profile = JSON.parse(fs.readFileSync(path.join(dir, 'profile.json'), 'utf8'));
     assert.equal(profile.roles.length, 6);
+    assert.deepEqual(profile.acceptance.manualReviewerRoleIds, ['reviewer']);
     const auditor = profile.roles.find(role => role.id === 'auditor');
     const coordinator = profile.roles.find(role => role.id === 'coordinator');
     assert.equal(coordinator.confirmationIntervalMs, 1_800_000);

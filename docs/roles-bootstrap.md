@@ -12,7 +12,7 @@ A role assignment, evidence of agent activity and ownership of a running process
 
 Run `node bin/nomera-shift.mjs init --team standard --project PROJECT_PATH` in the installation directory for a new task project. In MCP task initialization, supply `{"team":"standard"}` to `shift_init`. Omit the option for an empty catalogue. Existing project profiles are never replaced. Source-only initialization rejects the option.
 
-The template creates six project roles with one slot each. It leaves tasks, agent identities, permissions and acceptance settings unchanged. Use `role list` for coverage and `role show auditor` for a role's instructions.
+The template creates six project roles with one slot each. It creates no tasks or agent identities. The only permission is [manual review](#review-with-the-standard-team) by live holders of the `reviewer` role. Use `role list` for coverage and `role show auditor` for a role's instructions.
 
 | ID | Responsibility |
 | --- | --- |
@@ -22,6 +22,23 @@ The template creates six project roles with one slot each. It leaves tasks, agen
 | `tester` | Exercise changes in the target environment and document failures. |
 | `integrator` | Combine approved changes and verify the build. |
 | `auditor` | Identify avoidable waits, duplicate work and redundant checks. Report directly to the project owner. |
+
+### Review with the standard team
+
+A task with a written criterion is finished after another session accepts it. The template sets `acceptance.manualReviewerRoleIds` to `["reviewer"]`. A session can review while it holds a live assignment in that role, and never for a task it holds itself.
+
+Create one standing task for the reviewer's seat. The reviewer claims it, reviews other tasks and keeps it until their holders have finished. `task finish` checks the seat again. If the reviewer has left, a new one must review again. Afterwards release the seat for the next reviewer.
+
+```sh
+node bin/nomera-shift.mjs task create --id review-seat --title "Review seat" --role reviewer --acceptance "Standing seat, release after use" --project PROJECT_PATH --agent-id COORDINATOR_UUID --agent coordinator
+node bin/nomera-shift.mjs task claim review-seat --project PROJECT_PATH --agent-id REVIEWER_UUID --agent reviewer
+node bin/nomera-shift.mjs task review TASK_ID --decision accepted --artifact review-note.md --reason "Matches the criterion" --project PROJECT_PATH --agent-id REVIEWER_UUID --agent reviewer
+node bin/nomera-shift.mjs task finish TASK_ID --evidence REVIEW_REF --project PROJECT_PATH --agent-id HOLDER_UUID --agent developer
+```
+
+The review returns `reviewRef`. Give it to the holder as `REVIEW_REF`. The note must exist inside an artifact root.
+
+Any session that can claim a reviewer task gains this permission, and session UUIDs are not authentication. The rule separates cooperating sessions. It does not stop a caller that uses two identities. To turn manual review off, set the list to `[]`. To admit reviewers through `acceptance.manualReviewerSessionIds` instead, remove `manualReviewerRoleIds`. The session list is ignored while the role list is present. Existing profiles are not changed.
 
 ### Scheduled tasks
 
