@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isUuid, validateScope } from './protocol.mjs';
+import { pidLiveness } from './pid-liveness.mjs';
 import { classifyMarkerName, isGenerationRecord, classifyRetirementEvidence } from './generation-eligibility.mjs';
 
 const PASS_NS = 20_000_000n;
@@ -215,9 +216,7 @@ export function startGenerationMaintenance({ markerPath, claimPath, token, endpo
   async function* deathWitness(pid) {
     if (!(yield* ready())) return null;
     counters.probes = bump(counters.probes);
-    let state = 'unknown';
-    try { process.kill(pid, 0); state = 'alive'; }
-    catch (error) { if (error.code === 'ESRCH') state = 'dead'; }
+    const state = pidLiveness(pid);
     yield;
     return { pid, state };
   }
