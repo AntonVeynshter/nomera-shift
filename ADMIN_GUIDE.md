@@ -51,7 +51,7 @@ A [source-only profile](docs/source-only-profile.md) is a separate choice for fi
 
 ### Use the standard team
 
-For a new project, add `--team standard` to the initialization command above to create the [six-role catalogue](docs/roles-bootstrap.md#starting-with-six-roles). Omit it for an empty catalogue and the custom example below. For an existing project, follow the role configuration procedure without running initialization again. The template creates no assignments or permissions. Provide the Auditor with a read-only MCP connection and a direct way to report to the owner.
+For a new project, add `--team standard` to the initialization command above to create the [six-role catalogue](docs/roles-bootstrap.md#starting-with-six-roles). Omit it for an empty catalogue and the custom example below. For an existing project, follow the role configuration procedure without running initialization again. The template creates no assignments. It sets `acceptance.manualReviewerRoleIds` to `["reviewer"]`, so a live reviewer can accept [work held by another session](docs/roles-bootstrap.md#review-with-the-standard-team). Projects created earlier keep their settings. Provide the Auditor with a read-only MCP connection and a direct way to report to the owner.
 
 ### Start with two roles
 

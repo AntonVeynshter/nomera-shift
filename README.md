@@ -158,7 +158,7 @@ node bin/nomera-shift.mjs role show coordinator --project ../shift-team
 node bin/nomera-shift.mjs role show auditor --project ../shift-team
 ```
 
-The list should show `"total":6`. Each role has instructions and one slot. The template creates no tasks, starts no agents and grants no permissions. For an existing project, [configure roles](ADMIN_GUIDE.md#configure-a-team) in the current project.
+The list should show `"total":6`. Each role has instructions and one slot. The template creates no tasks and starts no agents. Its only permission is [manual review](docs/roles-bootstrap.md#review-with-the-standard-team) by a session that currently holds a `reviewer` task. For an existing project, [configure roles](ADMIN_GUIDE.md#configure-a-team) in the current project.
 
 | Role | Responsibility |
 | --- | --- |

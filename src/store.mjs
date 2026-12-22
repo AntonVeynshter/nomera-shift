@@ -706,10 +706,12 @@ function createStore(options = {}, snapshotOnly = false) {
     }
   }
 
-  function requireReviewerSeat(target, actor) {
+  function requireReviewerSeat(target, actor, consuming = false) {
     const id = holderSessionUuid(target.assignment?.holder);
     if (!id || id === actor.sessionUuid.toLowerCase()) {
-      fail('NOT_AUTHORIZED', 'A role-based review requires a separate known holder.');
+      fail('NOT_AUTHORIZED', id
+        ? 'The task holder cannot review it. Ask another session with a live assignment in a reviewer role.'
+        : 'A role-based review requires a task with a known holder. Have its author claim it first.');
     }
     const now = serverNow();
     for (const roleId of reviewRoles) {
@@ -726,14 +728,18 @@ function createStore(options = {}, snapshotOnly = false) {
         return;
       }
     }
-    fail('NOT_AUTHORIZED', 'No live assignment in an authorized reviewer role.');
+    fail('NOT_AUTHORIZED', consuming
+      ? 'The reviewer no longer holds a live reviewer assignment. Request a fresh review before finishing.'
+      : 'Review needs your own live assignment in a reviewer role. Claim a task in a role listed in acceptance.manualReviewerRoleIds, then repeat the review.');
   }
 
   function allowed(action, task, input, actor, explicit = false, ownerAuthorization) {
-    if (action === 'technical_review' && reviewRoles) requireReviewerSeat(task, actor);
+    if (action === 'technical_review' && reviewRoles) requireReviewerSeat(task, actor, input?.consumeReviewRef !== undefined);
     const answer = hookResult(authorize, { action, task, input, actor, projectId,
       ...(activeView.reviewerSeat && { reviewerSeat: activeView.reviewerSeat }) }, ownerAuthorization);
-    if (answer === false || (explicit && answer !== true)) fail('NOT_AUTHORIZED', 'The project profile did not authorize this action.', { action });
+    if (answer === false || (explicit && answer !== true)) fail('NOT_AUTHORIZED', action === 'technical_review' && !reviewRoles
+      ? 'The project profile does not admit this reviewer. The administrator can list reviewer roles in acceptance.manualReviewerRoleIds.'
+      : 'The project profile did not authorize this action.', { action });
   }
 
   function observedAssignment(task, context, requireAssigned = false, endsAssignment = false) {

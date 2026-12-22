@@ -533,7 +533,7 @@ test('CLI role list snapshot survives wall-time lease expiry while coverage upda
   assert.deepEqual(snapshotSqliteAuthority(f.profile.dbPath, f.profile.projectId), before);
 });
 
-test('standard team is opt-in and changes only the initial role catalogue', async t => {
+test('standard team is opt-in and changes only the role catalogue and reviewer roles', async t => {
   const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'team-init-')));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const plain = path.join(parent, 'plain'), team = path.join(parent, 'team');
@@ -555,7 +555,8 @@ test('standard team is opt-in and changes only the initial role catalogue', asyn
   assert.equal((await call(plain, ...init)).ok, true);
   assert.equal((await call(team, ...init, '--team', 'standard')).ok, true);
   const { roles, ...settings } = profile(team);
-  assert.deepEqual(settings, profile(plain));
+  const base = profile(plain);
+  assert.deepEqual(settings, { ...base, acceptance: { ...base.acceptance, manualReviewerRoleIds: ['reviewer'] } });
   assert.deepEqual((await call(plain, 'role', 'list')).roles, []);
   assert.deepEqual(roles.map(role => role.id), ['coordinator', 'developer', 'reviewer', 'tester', 'integrator', 'auditor']);
   const list = await call(team, 'role', 'list');
@@ -573,4 +574,65 @@ test('standard team is opt-in and changes only the initial role catalogue', asyn
   const original = profile(plain);
   assert.equal((await call(plain, ...init, '--team', 'standard')).error.code, 'PROJECT_ALREADY_INITIALIZED');
   assert.deepEqual(profile(plain), original);
+});
+
+test('standard team accepts manual work only through a separate live reviewer', async t => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'team-review-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const session = name => ({ NOMERA_SHIFT_SESSION_ID: randomUUID(), NOMERA_SHIFT_AGENT: name });
+  const developer = session('developer'), reviewer = session('reviewer'), outsider = session('outsider');
+  async function call(env, ...args) {
+    const { output } = await runCLI([...args, '--project', root], { cwd: root, env });
+    assert.ok(Buffer.byteLength(output) <= 2048);
+    return JSON.parse(output);
+  }
+  const ok = async (...args) => { const value = await call(...args); assert.equal(value.ok, true, JSON.stringify(value)); return value; };
+  const refused = async (pattern, ...args) => {
+    const { ok: accepted, error } = await call(...args);
+    assert.equal(accepted, false);
+    assert.equal(error.code, 'NOT_AUTHORIZED');
+    assert.match(error.message, pattern);
+  };
+  const create = (id, role) => ok(developer, 'task', 'create', '--id', id, '--title', id, '--acceptance', 'Looks right', '--role', role);
+  const review = id => ['task', 'review', id, '--decision', 'accepted', '--artifact', 'note.md', '--reason', 'Checked'];
+
+  await ok({}, 'init', '--id', 'studio', '--team', 'standard');
+  fs.writeFileSync(path.join(root, 'note.md'), 'Checked\n');
+  await create('title', 'developer');
+  await create('seat', 'reviewer');
+  await refused(/known holder/, reviewer, ...review('title'));
+  await ok(developer, 'task', 'claim', 'title');
+  await refused(/task holder cannot review/, developer, ...review('title'));
+  await refused(/Claim a task in a role/, outsider, ...review('title'));
+  await ok(reviewer, 'task', 'claim', 'seat');
+  await refused(/Claim a task in a role/, outsider, ...review('title'));
+  await refused(/task holder cannot review/, reviewer, ...review('seat'));
+
+  let { reviewRef } = (await ok(reviewer, ...review('title'))).result;
+  assert.match(reviewRef, /^review:/);
+  // The seat must last until finish. Its next holder has to review again.
+  const seat = (await ok(reviewer, 'task', 'show', 'seat')).task;
+  await ok(reviewer, 'task', 'release', 'seat', '--reason', 'Shift over', '--next', 'Next reviewer',
+    '--revision', String(seat.revision), '--assignment', seat.assignment.id, '--generation', String(seat.generation));
+  await refused(/Request a fresh review/, developer, 'task', 'finish', 'title', '--evidence', reviewRef);
+  const successor = session('successor');
+  await ok(successor, 'task', 'claim', 'seat');
+  await refused(/Request a fresh review/, developer, 'task', 'finish', 'title', '--evidence', reviewRef);
+  ({ reviewRef } = (await ok(successor, ...review('title'))).result);
+  await ok(developer, 'task', 'finish', 'title', '--evidence', reviewRef);
+  assert.equal((await ok(developer, 'task', 'show', 'title')).task.state, 'completed');
+});
+
+test('a project without reviewer roles explains how to admit a reviewer', async t => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'plain-review-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { NOMERA_SHIFT_SESSION_ID: randomUUID(), NOMERA_SHIFT_AGENT: 'worker' };
+  const call = async (...args) => JSON.parse((await runCLI([...args, '--project', root], { cwd: root, env })).output);
+  assert.equal((await call('init', '--id', 'plain')).ok, true);
+  fs.writeFileSync(path.join(root, 'note.md'), 'Checked\n');
+  assert.equal((await call('task', 'create', '--id', 'title', '--title', 'Title', '--acceptance', 'Looks right')).ok, true);
+  assert.equal((await call('task', 'claim', 'title')).ok, true);
+  const { error } = await call('task', 'review', 'title', '--decision', 'accepted', '--artifact', 'note.md', '--reason', 'Checked');
+  assert.equal(error.code, 'NOT_AUTHORIZED');
+  assert.match(error.message, /manualReviewerRoleIds/);
 });
