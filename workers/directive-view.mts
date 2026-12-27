@@ -1,5 +1,6 @@
 // Read paths stay usable without loading the CLI, MCP or write-side validators.
 import type { DatabaseSync } from 'node:sqlite'
+import { capture } from './audience.mjs'
 import type { Entry } from './directives.mjs'
 
 type Target = { id: string; resource?: string | null; role?: string | null; assignment?: {
@@ -10,7 +11,8 @@ type Query = { task?: string; role?: string; resource?: string; me?: boolean }
 export type Status = 'active' | 'expired' | 'revoked' | 'superseded'
 export type Current = Entry & { status: Status }
 const prefix = 'shift.directive.'
-export function writeEntry(db: DatabaseSync, item: Entry) {
+export function writeEntry(db: DatabaseSync, item: Entry, tick?: () => void) {
+  if (tick) capture(db, 'directive.' + item.version + '.' + item.id, item.scope, tick)
   const key = prefix + String(item.seq).padStart(16, '0')
   db.prepare('INSERT INTO meta(key,value) VALUES (?,?)').run(key, JSON.stringify(item))
   // This secondary index points to a single immutable version. Rebuild it on import.

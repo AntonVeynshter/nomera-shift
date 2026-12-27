@@ -83,7 +83,7 @@ export interface Store {
     nextSeq: number
     hasMore: boolean
   }
-  claimTask(id: string, input: object, ctx: object): unknown
+  claimTask(id: string, input: object, ctx: object, options?: {includeOutcome: true}): unknown
   takeoverTask(id: string, input: object, ctx: object): unknown
   renewTask(id: string, input: object, ctx: object): unknown
   releaseTask(id: string, input: object, ctx: object, options: {includeOutcome: true}): {replayed: boolean}

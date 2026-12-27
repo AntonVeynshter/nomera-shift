@@ -14,7 +14,7 @@ declare module '*profile-composition.mjs' {
   export function loadProject(root: string, options: object): import('./core.mjs').Profile
 }
 declare module '*task-operations.mjs' {
-  export function authorizeTaskOperation(p: object, input: object): boolean
+  export function authorizeTaskOperation(p: object, input: object, options?: {directTaskClaim: true}): boolean
 }
 declare module '*source-policy.mjs' {
   export function sensitiveSourceRule(text: string): string | null

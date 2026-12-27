@@ -181,10 +181,11 @@ export function projectStalls(p: Profile, ctx: Context) {
 }
 
 // A fresh successful call can get advice. Never modify a receipt or a replay.
-export function repeatAdvice(p: Profile, store: Store, actor: Actor, t: Card, orders: Current[]) {
+export function repeatAdvice(p: Profile, store: Store, actor: Actor, t: Card, orders: Current[],
+  observed?: ReturnType<typeof counters>) {
   if (holderUuid(t.assignment?.holder) !== holderUuid(actor) || leaseFacts(t, Date.now()).state !== 'live') return
   const limits = settings(p)
-  const { plan, hit } = observations(p, lookup => counters(t, lookup(t)))
+  const { plan, hit } = observed ?? observations(p, lookup => counters(t, lookup(t)))
   const repeated = hit && hit.count >= limits.errors ? { error: hit.count, seq: hit.seq } :
     !t.blocker && plan && plan.count >= limits.renewals ? { sameNext: plan.count, since: plan.since } : undefined
   const h = repeated ? undefined : history(store, t)

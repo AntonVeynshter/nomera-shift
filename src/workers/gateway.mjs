@@ -3,10 +3,11 @@ import { admin, bytes, check, digest, guard, integer, reason, SemanticFailure } 
 import { knowledge } from './knowledge.mjs';
 import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs';
 const actions = {
+    cleanup: ['scan', 'list', 'close', 'undo'],
     session: ['arrive', 'leave'],
     files: ['claim', 'check', 'list', 'release', 'allow', 'submit', 'compare'],
     resource: ['take', 'release', 'list', 'wait'],
-    directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show'],
+    directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show', 'relay', 'inbox', 'respond', 'status'],
     handoff: ['publish', 'replace', 'withdraw', 'read', 'link', 'inbox', 'outbox', 'show'],
     knowledge: [
         'init',
@@ -54,7 +55,7 @@ const actions = {
         'resolve',
     ],
 };
-const group = z.enum(['knowledge', 'ai', 'handoff', 'directive', 'resource', 'files', 'session']);
+const group = z.enum(['knowledge', 'ai', 'handoff', 'directive', 'resource', 'files', 'session', 'cleanup']);
 const input = z.strictObject({
     action: z.string().min(1).max(32),
     input: z.string().max(60000).optional(),
@@ -85,6 +86,11 @@ const readable = new Set([
     'expenses',
     'diagnose',
 ]);
+// Knowledge reads validate reviewed artifacts on demand in solutionProof.
+// Missing unrelated directories must not block reading independent records.
+export function requiresArtifactRoots(scope, action) {
+    return scope !== 'knowledge' || typeof action !== 'string' || !readable.has(action);
+}
 function bounded(result, fits, offset, snapshot, recall) {
     guard(result);
     if (!offset && fits(result))
@@ -126,7 +132,14 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context) 
             const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext();
             return sessionAction(p, actor, action, data, budget, fits);
         }
-        if (key === 'files') {
+        if (key === 'cleanup') {
+            const { cleanup } = await import('./cleanup.mjs');
+            const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext();
+            result = cleanup(p, actor, action, data, budget, fits);
+            if (action !== 'list')
+                return result;
+        }
+        else if (key === 'files') {
             const { filesAction } = await import('./files.mjs');
             const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext();
             result = filesAction(p, actor, action, data, budget, fits);
@@ -139,6 +152,9 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context) 
             result = await resourceAction(p, actor, action, data, budget, fits);
             if (action !== 'list' && action !== 'wait')
                 return shortResource({ ok: true, ...result }, fits);
+        }
+        else if (key === 'directive' && ['relay', 'inbox', 'respond', 'status'].includes(action)) {
+            result = (await import('./directive-receipts.mjs')).delivery(p, actor, action, data, context);
         }
         else if (key === 'directive')
             result = (await import('./directives.mjs')).directive(p, actor, action, data);
@@ -200,7 +216,14 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context) 
             return compact;
         }
         const recall = action === 'recall' ? { project: p.projectId, caller: actor.sessionUuid, data } : undefined;
-        return bounded({ ok: true, ...result }, fits, offset, snapshot, recall);
+        const presented = bounded({ ok: true, ...result }, fits, offset, snapshot, recall);
+        if (key === 'directive' && ['list', 'history', 'show', 'inbox'].includes(action)) {
+            try {
+                (await import('./directive-receipts.mjs')).received(p, actor, result, presented, context);
+            }
+            catch { /* Keep the native read available if an optional receipt cannot be written. */ }
+        }
+        return presented;
     }
     catch (e) {
         if (e instanceof SemanticFailure)
@@ -209,7 +232,7 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context) 
     }
 }
 export const toolsForCaller = () => Object.entries(actions).map(([name, ops]) => ({
-    name: ['resource', 'files', 'session'].includes(name) ? 'shift_' + name : 'shift_' + name,
+    name: ['resource', 'files', 'session', 'cleanup'].includes(name) ? 'shift_' + name : 'shift_' + name,
     description: 'Optional ' +
         name +
         ' actions. Supply input as JSON text. No secrets. ' +
@@ -236,6 +259,11 @@ export const toolsForCaller = () => Object.entries(actions).map(([name, ops]) =>
 export const help = (scope) => ({
     ok: true,
     actions: actions[group.parse(scope)],
+    ...(scope === 'cleanup' && {
+        scan: 'Use {request}. List {scan,group?} or {batch}. Inspect evidence with task show and history.',
+        close: 'Owner only. Use {scan,group,yes:true,request} or replace group with tasks (IDs).',
+        undo: 'Use {batch,request} with the close request as batch. Retry with the identical input.',
+    }),
     ...(scope === 'session' && {
         arrive: 'Use {task,request,nextVisit?} to resume only your own assignment. Keep the returned fence.',
         leave: 'Use {task,request,fence,result,evidence,next,mode,nextVisit?}. Choose renew or release.',
@@ -252,6 +280,8 @@ export const help = (scope) => ({
         read: 'List {} or {resource}. Wait {resource,waitMs} up to 15000 ms. No background wakeup.',
     }),
     ...(scope === 'directive' && {
+        delivery: 'Relay {id,request,form,text,scope?} as quote or paraphrase. Inbox reads your instructions. Status is for the owner.',
+        respond: 'Use {id,version,request,done:true} or replace done with blocked and a reason. Add relay:true for a relay.',
         publish: 'Use {id, request, scope, effect: stop or notice, text, expiresAt?}. Times use UTC with milliseconds.',
         update: 'Replace with {id, request, previous, effect, text, expiresAt?}. Revoke with {id, request, previous, reason}. Previous is the current version.',
         reads: 'List current heads or history with optional id, task, me, role, resource, after and limit. Show takes id. See docs/directives.md.',

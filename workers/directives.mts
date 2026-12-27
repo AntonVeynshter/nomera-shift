@@ -4,7 +4,7 @@ import { check, guard, id, native, taskKey, type Actor, type Profile } from './c
 import { applicable, selectionSummary } from './directive-view.mjs'
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i).toLowerCase()
-const scope = z.discriminatedUnion('kind', [
+export const scope = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('project') }),
   z.strictObject({ kind: z.literal('agent'), id: uuid }),
   z.strictObject({ kind: z.literal('group'), agents: z.array(uuid).min(1).max(512)

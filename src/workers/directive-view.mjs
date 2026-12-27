@@ -1,5 +1,8 @@
+import { capture } from './audience.mjs';
 const prefix = 'shift.directive.';
-export function writeEntry(db, item) {
+export function writeEntry(db, item, tick) {
+    if (tick)
+        capture(db, 'directive.' + item.version + '.' + item.id, item.scope, tick);
     const key = prefix + String(item.seq).padStart(16, '0');
     db.prepare('INSERT INTO meta(key,value) VALUES (?,?)').run(key, JSON.stringify(item));
     // This secondary index points to a single immutable version. Rebuild it on import.

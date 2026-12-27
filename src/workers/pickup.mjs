@@ -48,28 +48,103 @@ function enrich(p, actor, source, body, fits) {
     }
 }
 const enabled = (p) => p?.knowledge?.enabled === true;
-export function pickupLine(p, actor, source, output) {
-    if (!p || !(source.operation || source.selection || source.task?.selectionReason))
+function delivery(p, actor, value, fits) {
+    if (!actor || !p)
+        return value;
+    try {
+        const { ordinary } = load('./directive-receipts.mjs');
+        return ordinary(p, actor, value, fits);
+    }
+    catch {
+        return value;
+    }
+}
+export function pickupLine(p, actor, source, output, reading = false) {
+    if (!p || !reading && !(source.operation || source.selection || source.task?.selectionReason))
         return output;
     try {
         const body = JSON.parse(output);
-        const value = enrich(p, actor, source, body, v => Buffer.byteLength(JSON.stringify(v) + '\n') <= 1792);
+        const fits = (v) => Buffer.byteLength(JSON.stringify(v) + '\n') <= 1792;
+        const base = enrich(p, actor, source, body, fits);
+        const value = reading || 'directives' in base ? delivery(p, actor, base, fits) : base;
         return value === body ? output : JSON.stringify(value) + '\n';
     }
     catch {
         return output;
     }
 }
-export function pickupWire(p, actor, response, fits) {
+export function pickupWire(p, actor, response, fits, reading = false) {
     if (!p || response.isError)
         return response;
     try {
         const body = JSON.parse(response.content[0].text);
         const encode = (v) => ({ ...response, content: [{ ...response.content[0], text: JSON.stringify(v) }] });
-        const value = enrich(p, actor, body, body, v => fits(encode(v)));
+        const accepts = (v) => fits(encode(v));
+        const base = reading ? body : enrich(p, actor, body, body, accepts);
+        const value = reading || ('directives' in base && body.operation) ? delivery(p, actor, base, accepts) : base;
         return value === body ? response : encode(value);
     }
     catch {
         return response;
     }
+}
+const observers = new WeakMap();
+export function observeNext(query, ...args) {
+    observers.get(query)?.(...args);
+}
+export function nextPickup(p, actor) {
+    let messages = false;
+    let held;
+    let repeat;
+    const collect = (store, choice, orders, read) => {
+        const task = choice.selection?.action === 'continue' ? choice.task : null;
+        const signals = read(task ?? undefined);
+        messages = orders.length > 0 || signals.relay;
+        if (!task || task.assignment?.holder.sessionUuid !== actor.sessionUuid)
+            return;
+        held = task;
+        try {
+            const { repeatAdvice } = load('./stalls.mjs');
+            repeat = repeatAdvice(p, store, actor, task, orders, signals.counts);
+        }
+        catch { /* Optional evidence cannot invalidate the selected task. */ }
+    };
+    return {
+        select(query, read) {
+            observers.set(query, collect);
+            try {
+                return read();
+            }
+            finally {
+                observers.delete(query);
+            }
+        },
+        present(response, fits) {
+            if (response.isError || (!messages && !held))
+                return response;
+            try {
+                const body = JSON.parse(response.content[0].text);
+                const encode = (v) => ({ ...response, content: [{ ...response.content[0], text: JSON.stringify(v) }] });
+                const accepts = (v) => fits(encode(v));
+                let result = body;
+                if (held && body.task?.id === held.id && body.selection?.action === 'continue') {
+                    if (repeat && accepts({ ...body, repeat }))
+                        result = { ...body, repeat };
+                    if (enabled(p)) {
+                        try {
+                            const { candidates, deliver } = load('./hint-delivery.mjs');
+                            result = deliver(p, actor, held.id, candidates(p, held), result, accepts);
+                        }
+                        catch { /* Keep selection, restrictions and delivery on a hint failure. */ }
+                    }
+                }
+                if (messages)
+                    result = delivery(p, actor, result, accepts);
+                return result === body ? response : encode(result);
+            }
+            catch {
+                return response;
+            }
+        },
+    };
 }

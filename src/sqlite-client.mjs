@@ -1,4 +1,4 @@
-import { observeTask } from './workers/stall-samples.mjs';
+import { observeTask, nextSignals } from './workers/stall-samples.mjs';
 import { createRequire } from 'node:module';
 import { editions, heads, journal, stopped, writeEntry } from './workers/directive-view.mjs';
 import { guardFileLease, nativeFileChange } from './workers/file-state.mjs';
@@ -1453,7 +1453,7 @@ export function createSqliteClient({
       identity();
       const { prepareDirective } = createRequire(import.meta.url)('./workers/directives.mjs');
       const { item, replayed } = prepareDirective(journal(db, () => sqlBudget(active)), input.data, input.actorId, now());
-      if (!replayed) writeEntry(db, item);
+      if (!replayed) writeEntry(db, item, () => sqlBudget(active));
       return { id: item.id, seq: item.seq, version: item.version, request: item.request, replayed };
     }, false, control));
     if (op === 'commitRolePolicy') return finish(commitRolePolicy(input, control));
@@ -1526,6 +1526,7 @@ export function createSqliteClient({
           const values = (input.history ? journal : heads)(db, () => sqlBudget(active));
           return values.length ? editions(values, input.at ?? now(), input.history) : [];
         }
+        case 'nextSignals': return nextSignals(db, input.task);
         case 'personalQueue': return personalQueue(db, input.actor, input.at);
         case 'queueBlocks': return queueBlocks(db, input.resource, input.actor, input.task, input.at);
         case 'handoffs': return deliveries(db, () => sqlBudget(active));

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { observeNext } from './workers/pickup.mjs';
 import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
 import { withQueue } from './workers/queue-state.mjs';
 import { liveBasis, assertSeparate, consumeGrant, authorizedGrant } from './workers/review-authority.mjs';
@@ -2096,6 +2097,7 @@ function createStore(options = {}, snapshotOnly = false) {
           const queue = store.personalQueue(filters.actor, t);
           if (queue) result.selection.queue = queue;
         }
+        if (advice && filters.personal) observeNext(filters, store, result, items, task => sqliteCall('nextSignals', { task }));
         if (filters.personal === true || advice) return result;
         return result.task && result.directives ? { ...result.task, directives: result.directives } : result.task;
       }));

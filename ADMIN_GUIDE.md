@@ -213,3 +213,93 @@ Start with [a disposable practice project](docs/hybrid.md#two-sessions-one-decis
 5. Choose a foreground watcher, periodic indexing or worker ticks with `autoIndex`. Check the cursor again after new work arrives. The flag alone does not start a process.
 
 For MCP, check [the server environment and request format](docs/hybrid.md#commands-and-transport). Before any external processing, review the [source grants and cost estimates](docs/hybrid.md#optional-model-connections-and-cost). Preserve the journal and worker ledger during [index recovery](docs/hybrid.md#recovery-and-tradeoffs).
+
+## Retire obsolete tasks
+
+Only list trusted operator session UUIDs in the selected project's
+`cleanup.ownerSessionIds`. The default is empty. This local opt-in grants no
+other permissions. Existing coordinator authority is also necessary to cancel
+another holder's expired assignment. Use trusted caller bindings.
+
+```json
+{
+  "cleanup": {
+    "ownerSessionIds": ["12345678-9abc-4def-8123-456789abcdef"],
+    "idleDays": 30,
+    "expiredDays": 7
+  }
+}
+```
+
+Use the [agent scan](docs/agent-guide.md#review-old-tasks) and review the
+evidence. The five groups in priority order are `superseded`, `duplicate`,
+`blocked`, `expired` and `idle`. Choose exactly one group or an explicit
+`tasks` array of IDs from that scan. Confirm with the boolean `yes`. The
+examples assume a CLI wrapper supplying project and session arguments.
+
+```sh
+shiftctl cleanup close --input '{"scan":"audit-7","tasks":["draft-2"],"yes":true,"request":"retire-7"}'
+shiftctl cleanup list --input '{"batch":"retire-7"}'
+shiftctl cleanup undo --input '{"batch":"retire-7","request":"restore-7"}'
+```
+
+For a group replace `"tasks":["draft-2"]` with `"group":"idle"`. On a lost
+response retry the identical call with the original request. Each change has
+its own transaction. Check skipped IDs and reasons before a new decision.
+A later edit or renewal protects the card. Pending questions, runs, reviews,
+author decisions, live leases and stops also protect it. A historical
+`#review` note is treated conservatively. Inspect those cards manually.
+Undo reopens only unchanged cancellations, keeps evidence in history and
+leaves work unassigned. Cancellations establish no acceptance. Keep the whole
+database when changing versions. Older clients ignore the new metadata.
+
+## Connect another client to one project
+
+Leave links disabled unless a trusted restricted SSH channel already exists.
+Use local operation if key restrictions cannot be enforced. The link opens no
+listener and stores no credentials. Keep the database on the host.
+
+1. Back up the project. Verify both checkouts match. Use an ordinary project
+   session per key. Never reuse an owner, coordinator or administrator session.
+   Give the restricted account only the project permissions needed by the host.
+2. In an owner-controlled directory outside the project and source tree,
+   prepare one JSON file per key. Keep it disabled until the binding is verified.
+   Use the existing project ID and exact canonical absolute project root.
+   Only the owner may change the file, SSH policy or executable.
+
+```json
+{"enabled":false,"project":"example","root":"/srv/project","sessionUuid":"9d431205-b6d0-41bf-9604-4a526059a1ca","name":"writer","access":"read"}
+```
+
+3. Use a dedicated authenticated key with a fixed forced command. An example
+   OpenSSH authorized key entry begins with the following options, followed
+   by the caller's public key on the same line. Substitute trusted absolute
+   paths. The executable is the generated module in the checkout. Ensure a
+   clean service environment with no user startup files or client-supplied
+   environment settings, agent forwarding, other login methods or shell access.
+
+```text
+restrict,command="/usr/bin/node /opt/shift/src/workers/link-host.mjs /etc/shift/reader.json"
+```
+
+4. Verify the host key independently and preconfigure a private SSH alias
+   for the client with the dedicated key, `IdentitiesOnly yes` and no other
+   identities or forwarding. Keep secrets outside the repository. The client
+   sends only the fixed command name `shift-link-v1` and one JSON frame.
+   The host checks the original command and loads the grant on every call.
+5. Set `enabled` to true with read access. Verify the expected project and
+   session using `link work example brief --input '{"me":true}'` on the client.
+   Only then change `access` to `work` to allow claim, arrival and reports.
+   Read access includes project briefs and directives and may produce normal
+   presentation metadata. See [client instructions](docs/agent-guide.md#work-on-the-owners-project).
+6. To revoke, disable the grant and withdraw the key. Check any call already
+   in flight with its original request ID on the host. A disconnected client
+   cannot infer whether a write committed. Roll back by returning to the
+   previous build with the same database. No client data needs merging.
+
+## Check instruction delivery
+
+Run `directive status` with the owner launch or a coordinator session.
+Use the [owner view](docs/directives.md#owner-view) to read the session
+matrix, include unassigned people and mark a known closed session.
+Keep whole-database backups for relay, delivery and response history.

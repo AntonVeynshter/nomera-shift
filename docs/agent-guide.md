@@ -752,3 +752,68 @@ To rate a delivered revision, use `knowledge feedback --input '{"task":"upload",
 Read any `repeat` on a renewal, edit or continuation. Inspect the cited evidence, try another approach, check `knowledge hints`, ask a question or arrange a safe handover. This is advice. Always honor stops and inspect retained operations before restarting. A replay carries the original receipt without a new observation.
 
 Use `blockers --stalls --me` or the blockers tool with `{"stalls":true,"me":true}`. Keep the same selector when paging. A long wait or missing history does not prove a lack of work. See [the owner's guide](stalls.md) for gates and thresholds.
+
+### Review old tasks
+
+A scan suggests work to retire without changing a task. Use your existing
+project and session flags. The example uses the same CLI wrapper as the
+[directive guide](directives.md).
+
+```sh
+shiftctl cleanup scan --input '{"request":"audit-7"}'
+shiftctl cleanup list --input '{"scan":"audit-7","group":"blocked"}'
+```
+
+Check the task ID with `task show ID` and `history --task ID`. A related ID
+identifies the matching task, replacement or terminal prerequisite. A cancelled
+dependency still cannot satisfy a completion gate. A newer task can cite an old
+one with a source line such as `supersedes: draft-2`. A suggestion grants no
+permission to cancel. Ask the owner to review the scan ID.
+
+On caller-bound MCP with `SHIFT_EXTENSIONS=1`, use `shift_cleanup` with
+`action` and the same JSON text in `input`. For list output finish each JSON
+fragment chain with offset and snapshot, then pass `nextStart` as `start`
+until null. The default is eight entries. Use `limit` from 1 to 100. A scan
+is historical. Use a fresh request to inspect current tasks.
+
+## Work on the owner's project
+
+Use the approved SSH alias, expected project ID and your own dedicated key.
+Here `shiftctl` means the installed CLI without extra local project or agent flags.
+Start in a trusted directory. No local project is required. Never initialize
+a project just because discovery failed.
+
+```sh
+shiftctl link work example brief --input '{"task":"draft"}'
+shiftctl link work example claim --input '{"task":"draft","revision":1,"generation":0,"request":"start-134"}'
+```
+
+Check the actual revision, generation, restrictions, blockers and next action
+in the brief first. Copy the claim's entire `fence` into the report.
+The example uses a sample assignment. Use your actual values and fresh request IDs.
+
+```sh
+shiftctl link work example report --input '{"task":"draft","request":"end-134","mode":"release","fence":{"revision":2,"assignment":"sample","generation":1,"renewal":0},"result":"Checked output","evidence":"log 43","next":"Review the output"}'
+```
+
+Use `renew` to keep working and save the new fence. Use `arrive` with
+`{task,request}` to resume your own assignment. A release leaves the task
+available for further work. For your own view use `brief` with `{"me":true}`.
+`directives` takes `{task}`, `{id}` or an empty object for your current instructions.
+Use `after` for the next set. For fragments repeat the same query with
+`offset` set to `nextOffset` and the returned `snapshot`. Read all pages before
+acting. Ask the owner for detail if only a local reference is available.
+
+For MCP launch `shiftctl link work example mcp`. Call `shift_link` with
+`{"action":"brief","input":{"task":"draft"}}`. Each action takes the same
+input object as the CLI. On connection loss stop. Retry a write with the
+identical request ID and all original fields, including the fence. A replay
+confirms the original operation only. Check the current brief again.
+
+## Receive and report instructions
+
+Check the directives and inbox in ordinary replies. A full delivery records the
+session and edition automatically. Read `directive inbox` for more. Use
+`directive relay` once for a quote or a labeled paraphrase. Report a current
+version with `directive respond` and either `done` or `blocked` with a reason.
+A relay grants no authority. See the [examples](directives.md#pass-on-a-message).

@@ -1,0 +1,26 @@
+import { z } from 'zod';
+// Both entry points send exactly one versioned operation to a fixed host.
+export const operation = z.enum(['brief', 'claim', 'report', 'arrive', 'directives', 'inbox', 'relay', 'respond']);
+export const alias = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/);
+export const project = z.string().min(1).max(128).regex(/^[^\p{Cc}]+$/u);
+export const call = z.strictObject({
+    action: operation,
+    input: z.record(z.string(), z.unknown()).default({}),
+});
+export const packet = call.extend({ v: z.literal(1), project });
+export const maxInput = 32768;
+export const fail = (code, next = 'Stop. Check the project and your grant with its owner.') => ({ ok: false, error: { code }, next });
+export const uncertain = () => fail('LINK_UNAVAILABLE', 'Stop. No local fallback. A write may have committed. Retry identical input with the same request ID.');
+export function fits(value) {
+    // Reserve space for the actual escaped text, the RPC ID, SDK metadata and LF.
+    return Buffer.byteLength(JSON.stringify(JSON.stringify(value))) <= 1550;
+}
+export function line(value) {
+    return JSON.stringify(value) + '\n';
+}
+export function decode(s) {
+    if (!s.endsWith('\n') || /[\r\n]/.test(s.slice(0, -1)) || Buffer.byteLength(s) > maxInput)
+        throw new Error('Invalid frame');
+    return JSON.parse(s);
+}
+export const command = 'shift-link-v1';

@@ -1,0 +1,199 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/client'
+import { InMemoryTransport } from '@modelcontextprotocol/server'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { answer } from '../../src/workers/link-host.mjs'
+import { linkCLI, linkServer, sshArgs } from '../../src/workers/project-link.mjs'
+import { line } from '../../src/workers/link-protocol.mjs'
+import { runCLI } from '../../src/cli.mjs'
+import { actor } from './fixture.mts'
+import { example } from './address-fixture.mts'
+
+type Reply = { ok: boolean } & Record<string, unknown>
+
+async function sample(t: TestContext) {
+  const f = await example(t)
+  const clientDir = join(f.parent, 'client')
+  mkdirSync(clientDir)
+  const file = join(f.parent, 'grant.json')
+  const grant = { root: f.root, project: f.p.projectId, enabled: true, access: 'work', ...f.agent }
+  const permit = (overrides = {}) => writeFileSync(file, JSON.stringify({ ...grant, ...overrides }))
+  const name = 'team-work'
+  let fault = ''
+  const send = async (target: string, frame: string) => {
+    assert.equal(target, name)
+    if (fault === 'offline') throw new Error('Unreachable')
+    const result = line(await answer(file, frame))
+    if (fault === 'lost') throw new Error('No reply')
+    if (fault === 'truncated') return result.slice(0, -1)
+    if (fault === 'banner') return 'greeting\n' + result
+    return result
+  }
+  const [wire, transport] = InMemoryTransport.createLinkedPair()
+  const server = await linkServer(name, grant.project, send)
+  const running = await serveStdio(() => server, { transport })
+  const client = new Client({ name: 'client', version: '1' }, { capabilities: {} })
+  t.after(async () => { await client.close(); await running.close() })
+  await client.connect(wire)
+  assert.deepEqual((await client.listTools()).tools.map(x => x.name), ['shift_link'])
+  async function ask(cli: boolean, action: string, input: object = {}) {
+    let result: Reply
+    if (cli) result = await linkCLI([name, grant.project, action, '--input', JSON.stringify(input)], send)
+    else {
+      const response = await client.callTool({ name: 'shift_link', arguments: { action, input } })
+      const content = response.content as { text: string }[]
+      assert.ok(Buffer.byteLength(line(response)) <= 2048)
+      result = JSON.parse(content[0]!.text)
+    }
+    assert.ok(Buffer.byteLength(line(result)) <= 2048)
+    return result
+  }
+  f.create('one', { role: 'developer' })
+  return { ...f, ask, permit, file, grant, clientDir, fault: (value: string) => { fault = value } }
+}
+
+function denied(out: Reply, code: string) {
+  assert.equal(out.ok, false, line(out))
+  assert.equal((out.error as {code: string}).code, code, line(out))
+}
+const take = () => ({ task: 'one', revision: 1, generation: 0, request: randomUUID() })
+const report = (fence: unknown, mode = 'renew') => ({ task: 'one', fence, mode, result: 'Checked',
+  evidence: 'log 43', next: 'Inspect the output', request: randomUUID() })
+
+for (const cli of [true, false]) {
+  const entry = cli ? 'CLI' : 'MCP'
+  test(entry + ' link keeps one host, pins the actor and rechecks every grant', async t => {
+    const f = await sample(t)
+    const claim = take()
+    const ask = (action: string, data = {}) => f.ask(cli, action, data)
+    denied(await ask('brief'), 'LINK_DISABLED')
+    f.permit({ enabled: false })
+    denied(await ask('brief'), 'LINK_DISABLED')
+    f.permit({ project: 'another' })
+    denied(await ask('brief'), 'LINK_PROJECT_CHANGED')
+    f.permit({ sessionUuid: f.owner.sessionUuid })
+    denied(await ask('brief'), 'LINK_DISABLED')
+    f.permit({ access: 'read' })
+    assert.equal((await ask('brief', { task: 'one' })).revision, 1)
+    denied(await ask('claim', claim), 'LINK_READ_ONLY')
+    f.permit()
+    denied(await ask('claim', { ...claim, actor: f.owner }), 'INVALID_INPUT')
+    denied(await ask('brief', { root: f.parent }), 'INVALID_INPUT')
+    denied(await ask('publish', { text: 'Change' }), 'LINK_INVALID_REQUEST')
+    const raw = { v: 1, project: f.grant.project, action: 'claim', input: claim }
+    assert.equal((await answer(f.file, line({ ...raw, sessionUuid: f.owner.sessionUuid }))).ok, false)
+    assert.equal((await answer(f.file, line(raw) + line(raw))).ok, false)
+    assert.equal((await answer(f.file, line(raw).trim())).ok, false)
+    f.config.projectId = 'changed'
+    f.update()
+    denied(await ask('claim', claim), 'LINK_PROJECT_CHANGED')
+    f.config.projectId = f.grant.project
+    f.config.storage.file = 'missing.db'
+    f.update()
+    denied(await ask('brief'), 'LINK_PROJECT_UNAVAILABLE')
+    assert.equal(f.store.getTask('one').assignment, null)
+    assert.ok(!readdirSync(f.p.privateRoot).includes('missing.db'))
+    assert.deepEqual(readdirSync(f.clientDir), [])
+  })
+  test(entry + ' keeps the stop and next step when an instruction needs multiple pages', async t => {
+    const f = await sample(t)
+    f.permit()
+    const text = 'Check all sections ' + '⛔'.repeat(1400)
+    const id = 'detailed'
+    assert.equal((await f.call('directive', 'publish', {
+      id, request: randomUUID(), text, scope: { kind: 'task', id: 'one' }, effect: 'stop',
+    })).ok, true)
+    const before = await f.ask(cli, 'brief', { task: 'one' })
+    assert.equal((before.directives as {stopped: boolean}).stopped, true)
+    assert.ok('nextAction' in before && 'blocker' in before)
+    let page = await f.ask(cli, 'directives', { id })
+    let body = ''
+    assert.equal(page.encoding, 'json-fragment')
+    for (let count = 0; count < 20; count++) {
+      assert.equal(page.ok, true, line(page))
+      body += page.text
+      if (page.nextOffset == null) break
+      page = await f.ask(cli, 'directives', { id, offset: page.nextOffset, snapshot: page.snapshot })
+    }
+    assert.equal(JSON.parse(body).item.text, text)
+    denied(await f.ask(cli, 'directives', { id, offset: 1, snapshot: '0'.repeat(64) }), 'STALE_PAGE')
+  })
+  test(entry + ' reads stops, keeps fences and replays lost writes across clients', async t => {
+    const f = await sample(t)
+    f.permit()
+    const ask = (action: string, data = {}) => f.ask(cli, action, data)
+    for (const fault of ['offline', 'truncated', 'banner']) {
+      f.fault(fault)
+      denied(await ask('brief'), 'LINK_UNAVAILABLE')
+    }
+    f.fault('')
+    const data = { id: 'pause', request: randomUUID(), text: 'Hold', effect: 'stop', scope: { kind: 'project' } }
+    assert.equal((await f.call('directive', 'publish', data)).ok, true)
+    const task = { task: 'one' }
+    const before = await ask('brief', task)
+    assert.equal((before.directives as {stopped: boolean}).stopped, true)
+    assert.equal(before.generation, 0)
+    assert.equal(before.nextAction, 'Wait for the build')
+    assert.ok('blocker' in before)
+    assert.equal(((await ask('directives')).items as {text: string}[])[0]!.text, data.text)
+    denied(await ask('claim', take()), 'DIRECTIVE_STOP')
+    assert.equal((await f.call('directive', 'revoke', { id: data.id, previous: 1, reason: 'Resume',
+      request: randomUUID() })).ok, true)
+    assert.equal(((await ask('directives', { id: data.id })).item as {status: string}).status, 'revoked')
+    denied(await ask('claim', { ...take(), revision: 2 }), 'REVISION_CONFLICT')
+    const claim = take()
+    f.fault('lost')
+    denied(await ask('claim', claim), 'LINK_UNAVAILABLE')
+    assert.equal(f.store.getTask('one').assignment.holder.sessionUuid, f.agent.sessionUuid)
+    f.fault('')
+    const saved = await f.ask(!cli, 'claim', claim)
+    assert.equal(saved.replayed, true, line(saved))
+    denied(await ask('claim', { ...claim, revision: 2 }), 'REQUEST_ID_CONFLICT')
+    const visit = { ...task, request: randomUUID() }
+    assert.deepEqual((await ask('arrive', visit)).fence, saved.fence)
+    assert.equal((await ask('arrive', visit)).replayed, true)
+    const update = report(saved.fence)
+    f.permit({ access: 'read' })
+    denied(await ask('report', update), 'LINK_READ_ONLY')
+    f.permit({ ...actor() })
+    denied(await ask('report', update), 'NOT_HOLDER')
+    f.permit()
+    f.fault('truncated')
+    denied(await ask('report', update), 'LINK_UNAVAILABLE')
+    f.fault('')
+    const after = await f.ask(!cli, 'report', update)
+    assert.equal(after.replayed, true, line(after))
+    assert.equal(f.store.getTask('one').assignment.progress, update.result)
+    denied(await ask('report', { ...update, result: 'Different' }), 'REQUEST_CONFLICT')
+    denied(await ask('report', report(saved.fence)), 'RENEWAL_CONFLICT')
+    assert.equal((await ask('brief', task)).nextAction, update.next)
+    const leave = report(after.fence, 'release')
+    assert.equal((await ask('report', leave)).state, 'released')
+    assert.equal((await ask('report', leave)).replayed, true)
+    assert.equal(f.store.getTask('one').assignment, null)
+    const edits = f.store.events({ limit: 20 }).items.filter((event: {taskId: string}) => event.taskId === 'one')
+    assert.equal(edits.length, 3) // Create, claim and release. A renewal has no new event.
+    f.permit({ enabled: false })
+    denied(await ask('claim', claim), 'LINK_DISABLED')
+    assert.deepEqual(readdirSync(f.clientDir), [])
+  })
+}
+
+test('A missing local project directs the caller to the owner without initialization', async t => {
+  const f = await sample(t)
+  const result = await runCLI(['brief'], { cwd: f.clientDir, env: {} })
+  assert.ok(result)
+  const data = JSON.parse(result.output)
+  assert.equal(data.error.code, 'PROJECT_NOT_FOUND')
+  assert.match(data.error.message, /--project PATH.*link ALIAS PROJECT brief/)
+  assert.equal(result.output.trim().split('\n').length, 1)
+  assert.deepEqual(readdirSync(f.clientDir), [])
+  for (const bad of ['-x', 'alias name', 'work;exit', 'user@host']) assert.throws(() => sshArgs(bad))
+  assert.ok(sshArgs('work').includes('BatchMode=yes'))
+  assert.ok(sshArgs('work').includes('StrictHostKeyChecking=yes'))
+  assert.deepEqual(sshArgs('work').slice(-2), ['work', 'shift-link-v1'])
+})

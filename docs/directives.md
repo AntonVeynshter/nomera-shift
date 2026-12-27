@@ -51,7 +51,7 @@ Only the latest version of each ID can be active. A replacement or revocation ma
 - `changes` reports current directives even with no task events. For every transition between polls, read `directive history` with the last directive sequence as `after`. List and history accept one of `me`, `role`, `task` or `resource`, plus optional `id`, `after` and `limit` (1 to 64). Continue with `nextAfter`. For large JSON responses concatenate fragments using the returned offset and snapshot as in the [handoff guide](handoffs.md). Restart a stale read.
 - A stop excludes matching tasks from automatic selection, including personally held work. Other eligible tasks remain available. Direct claims and new launch admissions recheck the authority in the writer transaction. Agents can still report progress, release work and reconcile existing runs. Explicit authorized takeover changes custody and returns current restrictions, including on receipt replay. It never grants permission to start paused work.
 - Connected agents see changes on their next read. Check before starting and at safe checkpoints during long operations. A directive does not kill a running process, interrupt an external editor, wake an offline session or interpret legacy free text.
-- The [handoff inbox](handoffs.md) uses the same directive projection. A directive creates no copies or read receipts. An old handoff or technical next step cannot override a current restriction.
+- The [handoff inbox](handoffs.md) uses the same directive projection. Receipts are separate from task and handoff history. An old handoff or technical next step cannot override a current restriction.
 
 ## MCP and storage
 
@@ -60,3 +60,70 @@ In a caller-bound server launched with `SHIFT_EXTENSIONS=1`, use the directive t
 The existing project SQLite authority stores immutable directive versions and a current-version index. Writes serialize in the existing writer transaction. The native portable export includes the history when present and import validates it and rebuilds the index. Projects with no directives require no initialization or schema change. Upgrade every participating client before relying on enforcement. Older clients do not enforce this feature and older importers cannot be relied on to retain it.
 
 Run `npm run test:directives` from a source checkout with development dependencies. The fixtures use isolated projects and independent session identities.
+
+## Pass on a message
+
+In an authenticated session relay the original words once. The default scope is the whole project.
+Use the same scopes as above to narrow the audience. Give each relay a distinct ID.
+
+```sh
+shiftctl directive relay --input '{"id":"words-7","request":"forward-7","form":"quote","text":"Keep the first sample."}'
+shiftctl directive inbox
+```
+
+A quote preserves whitespace. Choose `"form":"paraphrase"` if you rewrote the words.
+Every relay includes its sender, time and audience. Neither form proves the claimed speaker's identity.
+Relays are information only. They never authorize work, publish a directive or cancel a stop.
+The directive and relay namespaces are independent. Add `"relay":true` for a particular relay.
+
+## Read and report
+
+Bound brief, task show, task next, changes and blockers responses record first delivery
+when the complete text is present. A pending relay or a change for an earlier reader can
+appear in `inbox.item`. Keep checking the native task restrictions. For omitted text,
+further messages or a former assignment, read `directive inbox`. To select one item use
+`{"id":"words-7","relay":true}`. List, show, history and inbox also record delivery.
+Finish a large result in order with the same caller and snapshot. An excerpt or ID alone
+does not count. A new version needs its own delivery. A cancellation carries its reason.
+
+```sh
+shiftctl directive respond --input '{"id":"words-7","relay":true,"version":1,"request":"result-7","done":true}'
+shiftctl directive respond --input '{"id":"room","version":2,"request":"wait-8","blocked":"Waiting for the check log"}'
+```
+
+Use one of these outcomes on a current, delivered message. To resolve a blockage,
+report again with a fresh request ID. Retry a lost response with the original input.
+Reports are self-assessments. They never complete a task or override a directive.
+The bound MCP directive tool accepts the same actions and JSON text.
+Linked clients use `inbox`, `relay` and `respond` directly with the corresponding
+input object. For linked fragments put `offset` and `snapshot` inside that object.
+A read grant can receive messages. Sending and reporting require work access.
+
+## Owner view
+
+```sh
+shiftctl directive status
+shiftctl directive status --input '{"id":"room","version":1,"relay":false}'
+```
+
+Use a trusted owner launch or an authorized coordinator. The default matrix lists
+current versions, known recipients, first delivery, completion and blocked reasons.
+Read the selected historical version for prior reports. Complete larger matrices with
+the fragment procedure above. `silent` and `closed` without `seenAt` mean unseen.
+The server records delivery into a successful response. A lost connection can prevent
+receipt by the reader. A read-only disk or writer contention can leave a delivery gap.
+A later complete read can record it. Nothing here proves attention.
+
+The project knows explicit recipients, captured and current holders, and readers.
+To include people without an assignment or prior delivery and mark known closures,
+add an optional array to the project profile. Supply real session IDs in place of these samples.
+
+```json
+{"directiveSessions":[{"sessionUuid":"6178358c-c12f-41ad-8f91-7ca31b970367","name":"reader"},{"sessionUuid":"ba96ac5a-6289-49b6-9abc-1d3c59fc31c9","name":"previous","closed":true}]}
+```
+
+A lease expiry cannot establish closure. A closed session retains prior evidence and
+cannot sign new receipts or reports. This list grants no access. Revoke actual access
+separately. Unknown sessions outside these sources cannot be reported.
+Backup and rollback require the whole database. Older builds ignore delivery metadata.
+A logical task export retains the existing directive journal but omits relay and receipt data.

@@ -134,3 +134,17 @@ export function counters(t: Card, s?: Sample) {
   const hit = key ? s?.hits.find(h => h.key === key) : undefined
   return { plan, hit }
 }
+
+// Reuse the selector's read-only SQLite snapshot, including on old projects.
+export function nextSignals(db: DatabaseSync, t?: Card) {
+  const relay = !!db.prepare('SELECT 1 FROM meta WHERE key >= ? AND key < ? LIMIT 1')
+    .get('shift.relay.', 'shift.relay/')
+  if (!t) return { relay }
+  let sample: Sample | undefined
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='shift_observations_v1'").get()) {
+      sample = decode(db.prepare('SELECT body FROM shift_observations_v1 WHERE task=?').get(taskKey(t))?.body, t)
+    }
+  } catch { /* Missing evidence leaves the native advice intact. */ }
+  return { relay, counts: counters(t, sample) }
+}

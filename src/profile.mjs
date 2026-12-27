@@ -222,7 +222,7 @@ export function discoverProject(cwd, explicitProject, options = {}, runtime, ser
     if (parent === current) break;
     current = parent;
   }
-  requireValue(matches.length > 0, 'PROJECT_NOT_FOUND', 'No .nomera-shift/profile.json was found. Use --project PATH or nomera-shift init.');
+  requireValue(matches.length > 0, 'PROJECT_NOT_FOUND', 'No project here. Use --project PATH at the host root or ask the owner for link ALIAS PROJECT brief.');
   requireValue(matches.length === 1, 'AMBIGUOUS_PROJECT', 'More than one ancestor project profile exists. Select --project PATH explicitly.',
     { candidates: matches, totalCandidates: matches.length, omittedCandidates: 0 });
   return loadSelectedProject(matches[0], options, false, services, context);

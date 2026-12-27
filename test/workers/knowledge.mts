@@ -3,9 +3,10 @@ import './hybrid-fixes.mts'
 import './semantic.mts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, mkdirSync, unlinkSync } from 'node:fs'
+import { writeFileSync, mkdirSync, unlinkSync, rmdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { actor, fixture } from './fixture.mts'
+import { toolsForCaller } from '../../src/workers/gateway.mjs'
 test('Knowledge lifecycle, ranking, conflicts, UTF-8, bound MCP, brief and access', async (t) => {
   const f = await fixture(t)
   const k = (op: string, data: object = {}) => f.call('knowledge', op, data)
@@ -100,3 +101,44 @@ test('Incremental index respects current grants, content, revoked and missing so
   assert.equal(result.error.code, 'SENSITIVE_CONTENT')
   assert.ok(!JSON.stringify(result).includes(process.env.SHIFT_AI_KEY_SAMPLE))
 })
+
+for (const transport of ['CLI', 'MCP']) {
+  test(transport + ' knowledge reads survive a missing unrelated artifact directory', async (t) => {
+    const f = await fixture(t)
+    const dir = join(f.root, 'retired-artifacts')
+    mkdirSync(dir)
+    f.config.artifactRoots.push('retired-artifacts')
+    f.update()
+    const item = {
+      id: 'help-1', title: 'Find the handbook', summary: 'Check the handbook',
+      category: 'procedure', source: 'maintainer',
+    }
+    assert.equal((await f.call('knowledge', 'put', { item, expected: 0 })).ok, true)
+    assert.equal((await f.call('knowledge', 'build')).ok, true)
+    rmdirSync(dir)
+    const ask = transport === 'MCP' ? await f.mcp(actor()) : undefined
+    const tool = toolsForCaller().find(candidate => candidate.name.endsWith('_knowledge'))!.name
+    const read = (action: string, input: object) => ask
+      ? ask(tool, { action, input: JSON.stringify(input) })
+      : f.call('knowledge', action, input, actor())
+    for (const action of ['hybrid', 'search']) {
+      const result = await read(action, action === 'hybrid' ? { q: 'handbook', mode: 'fts' } : { q: 'handbook' })
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.equal(result.items[0].id, item.id)
+    }
+    assert.equal((await read('show', { id: item.id })).item.summary, item.summary)
+    assert.equal((await read('coverage', {})).error.code, 'OWNER_LAUNCH_REQUIRED')
+    const write = await f.call('knowledge', 'put', { item, expected: 1 })
+    assert.equal(write.error.code, 'LOCAL_IO_ENOENT')
+    if (ask) {
+      const owner = await f.mcp(f.owner)
+      const blocked = await owner(tool, { action: 'put', input: JSON.stringify({ item, expected: 1 }) })
+      assert.equal(blocked.error.code, 'MCP_PROJECT_UNAVAILABLE')
+      assert.equal((await read('history', { id: item.id })).items.length, 1)
+    }
+    assert.equal(existsSync(dir), false)
+    f.config.knowledge.enabled = false
+    f.update()
+    assert.equal((await read('show', { id: item.id })).error.code, 'KNOWLEDGE_DISABLED')
+  })
+}

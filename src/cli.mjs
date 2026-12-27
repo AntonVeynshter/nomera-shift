@@ -581,9 +581,9 @@ function help() {
       'nomera-shift task review ID --help',
       'nomera-shift task question-read ID QUESTION_ID | question-resolve ID QUESTION_ID --text TEXT',
       'nomera-shift request show --help', 'nomera-shift history [--task ID]', 'nomera-shift details show details:UUID [--offset N]',
-      'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] [--limit N] | show MESSAGE_ID',
+      'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] | show MESSAGE_ID',
       'nomera-shift deployment list | show ID | verify ID | compare ID',
-      'nomera-shift command check REF [--resource ID]', 'nomera-shift game|usage|agents --help', 'nomera-shift resource|files|session|directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
+      'nomera-shift command check REF', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift resource|files|session|cleanup|directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
     globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID',
   };
 }
@@ -605,6 +605,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
   let store;
   let StoreError;
   let actor;
+  let deliveryRead = false;
   let requestId = null;
   let trustedInspection = null;
   let trustedLaunch = null;
@@ -733,7 +734,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       // An observation document cannot stand in for the complete task result.
       writeDetail: writeDetail ? () => writeDetail(value) : undefined,
     });
-    if (!taskStartCommand || !committedResult || !value.task) return { output: pickupLine(profile, actor, value, output), exitCode };
+    if (!taskStartCommand || !committedResult || !value.task) return { output: pickupLine(profile, actor, value, output, deliveryRead), exitCode };
     // The nested task is current. Admission coordinates belong to the original
     // callback result and must survive the generic task projection unchanged.
     const projected = JSON.parse(output);
@@ -895,14 +896,16 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
           (positional[2] === undefined || positional[2] === 'help'))));
     if (!helpOnly && flags.project !== undefined &&
         !(positional[0] === 'task' && TASK_AUTHOR_ACTIONS.has(positional[1]))) required(flags, 'project');
-    if (['ai', 'knowledge', 'handoff', 'directive', 'resource', 'files', 'session'].includes(positional[0])) {
-      const { invoke, help } = await import('./workers/gateway.mjs');
+    if (['ai', 'knowledge', 'handoff', 'directive', 'resource', 'files', 'session', 'cleanup'].includes(positional[0])) {
+      const { invoke, help, requiresArtifactRoots } = await import('./workers/gateway.mjs');
       const [scope, action] = positional;
       if (flags.help || !action || action === 'help') return finishOutput(help(scope));
       requireValue(positional.length === 2 && Object.keys(flags).every(k =>
         ['project','agent-id','agent','input','offset','snapshot'].includes(k)), 'ARGUMENT_INVALID', 'See command help.');
       actor = identity(flags, env);
-      profile = discoverProject(cwd, flags.project, { purpose: 'task', capability: 'task' });
+      profile = discoverProject(cwd, flags.project, {
+        purpose: 'task', capability: 'task', resolveArtifactRoots: requiresArtifactRoots(scope, action),
+      });
       const value = await invoke(profile, actor, scope, { action, input: flags.input, snapshot: flags.snapshot,
         offset: flags.offset === undefined ? 0 : integer(flags.offset, 'offset') },
         item => Buffer.byteLength(JSON.stringify(item)) < MAX_OUTPUT_BYTES, false, operationContext);
@@ -1136,6 +1139,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     requestPageCommand = group === 'request' && action === 'show' &&
       (Object.hasOwn(flags, 'offset') || Object.hasOwn(flags, 'snapshot'));
     const command = ['task', 'role', 'request', 'details', 'outbox', 'source', 'deployment', 'command'].includes(group) ? group + ' ' + action : group;
+    deliveryRead = ['task next', 'task show', 'brief', 'changes', 'blockers'].includes(command);
     requireValue(Object.hasOwn(OPTIONS, command), 'COMMAND_UNKNOWN', 'Unknown command. Run nomera-shift --help.');
     if (group === 'task' && MUTATIONS.has(action) && action !== 'start')
       mutationErrorBinding = { operation: action, targetId: action === 'create' ? flags.id : positional[2] };

@@ -1,4 +1,4 @@
-import { pickupWire } from './workers/pickup.mjs';
+import { pickupWire, nextPickup } from './workers/pickup.mjs';
 import { gameAdvice } from './workers/game-diagnostics.mjs';
 import { assignmentStatus, inlineAssignmentStatus, renewalConflict } from './workers/assignment-view.mjs';
 import { compact as compactDirectives, withNotices } from './workers/directive-view.mjs';
@@ -1011,7 +1011,7 @@ async function taskTextResult(profile, input, taskReader, requestId) {
   }
 }
 
-function taskNextResult(profile, input, requestId, actor) {
+function taskNextResult(profile, input, requestId, actor, pickup) {
   let selected, selection, directives;
   try {
     const helper = taskStoreOptions(profile);
@@ -1026,8 +1026,9 @@ function taskNextResult(profile, input, requestId, actor) {
           ...(role.leaseMs === undefined ? {} : { leaseMs: role.leaseMs }) }])),
     });
     try {
-      ({ task: selected, selection, directives } = store.nextTask(actor ? { ...input, actor, personal: true,
-        includeExpired: true, focusTaskIds: profile.policy?.focusTaskIds } : input, true));
+      const filters = actor ? { ...input, actor, personal: true, includeExpired: true, focusTaskIds: profile.policy?.focusTaskIds } : input;
+      const read = () => store.nextTask(filters, true);
+      ({ task: selected, selection, directives } = pickup ? pickup.select(filters, read) : read());
     } finally {
       store.close();
     }
@@ -3254,9 +3255,11 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
     }
     if (binding && extensionTools.some(t => t.name === request.params.name)) {
       try {
-        const { invoke } = await import('./workers/gateway.mjs');
-        const profile = currentProfile(scope, false, 'task', 'task', operationContext, true);
-        const result = await invoke(profile, binding.actor, request.params.name.split('_').at(-1),
+        const { invoke, requiresArtifactRoots } = await import('./workers/gateway.mjs');
+        const group = request.params.name.split('_').at(-1);
+        const profile = currentProfile(scope, false, 'task', 'task', operationContext,
+          requiresArtifactRoots(group, request.params.arguments?.action));
+        const result = await invoke(profile, binding.actor, group,
           request.params.arguments, v => taskResultFits(textResult(v), context.mcpReq.id), true, operationContext);
         return textResult(result, result.ok === false);
       } catch (error) { return safeToolError(error); }
@@ -3580,6 +3583,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
               : inspection || brief || taskInventory || taskMetadata || taskAcceptance || taskText || requestMetadata || historyMetadata || taskNext ? 'task' : 'source';
       const profile = currentProfile(scope, diagnostic, capability === 'source' ? 'source' : 'task', capability,
         operationContext);
+      const pickup = taskNext && binding ? nextPickup(profile, binding.actor) : undefined;
       let result, commandCheckCompleted = false;
       if (diagnostic) result = requireBudget(textResult(inspectProject(profile, { operationContext })));
       else if (inspection) {
@@ -3640,7 +3644,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       else if (deploymentObservations)
         result = deploymentObservationResult(profile, deploymentObservationsInput, context.mcpReq.id, { operationContext });
       else if (taskNext)
-        result = pickupWire(profile, binding?.actor, taskNextResult(profile, taskNextInput, context.mcpReq.id, binding?.actor), v => taskResultFits(v, context.mcpReq.id));
+        result = taskNextResult(profile, taskNextInput, context.mcpReq.id, binding?.actor, pickup);
       else if (outboxList)
         result = outboxListResult(profile, outboxListInput, binding.actor, context.mcpReq.id, operationContext);
       else if (outboxShow)
@@ -3680,6 +3684,9 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       else if (commandCheckCompleted)
         assertPostDispatchScope(scope, operationContext, { dispatchResultReceived: true });
       else assertScope(scope, operationContext);
+      if (pickup) return pickup.present(result, v => taskResultFits(v, context.mcpReq.id));
+      if (binding && (taskMetadata || brief || inspection))
+        return pickupWire(profile, binding.actor, result, v => taskResultFits(v, context.mcpReq.id), true);
       return result;
     } catch (error) {
       if (request.params.name === 'shift_game_capabilities' && error instanceof ShiftError &&

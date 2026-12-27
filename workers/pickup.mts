@@ -1,6 +1,6 @@
 // Keep optional dependencies lazy for projects without memory.
 import { createRequire } from 'node:module'
-import type { Actor, Profile } from './core.mjs'
+import type { Actor, Profile, Store, Task } from './core.mjs'
 const load = createRequire(import.meta.url)
 type Response = {
   ok?: boolean; replayed?: boolean; operation?: string; target?: { id?: string }
@@ -46,20 +46,86 @@ function enrich(p: Profile, actor: Actor, source: Response, body: Response, fits
   } catch { return result }
 }
 const enabled = (p?: Profile) => (p?.knowledge as { enabled?: boolean })?.enabled === true
-export function pickupLine(p: Profile, actor: Actor, source: Response, output: string) {
-  if (!p || !(source.operation || source.selection || source.task?.selectionReason)) return output
+function delivery(p: Profile, actor: Actor, value: object, fits: Fits) {
+  if (!actor || !p) return value
+  try {
+    const { ordinary } = load('./directive-receipts.mjs') as typeof import('./directive-receipts.mjs')
+    return ordinary(p, actor, value, fits)
+  } catch { return value }
+}
+export function pickupLine(p: Profile, actor: Actor, source: Response, output: string, reading = false) {
+  if (!p || !reading && !(source.operation || source.selection || source.task?.selectionReason)) return output
   try {
     const body = JSON.parse(output) as Response
-    const value = enrich(p, actor, source, body, v => Buffer.byteLength(JSON.stringify(v) + '\n') <= 1792)
+    const fits = (v: object) => Buffer.byteLength(JSON.stringify(v) + '\n') <= 1792
+    const base = enrich(p, actor, source, body, fits)
+    const value = reading || 'directives' in base ? delivery(p, actor, base, fits) : base
     return value === body ? output : JSON.stringify(value) + '\n'
   } catch { return output }
 }
-export function pickupWire(p: Profile, actor: Actor, response: Wire, fits: (r: Wire) => boolean) {
+export function pickupWire(p: Profile, actor: Actor, response: Wire, fits: (r: Wire) => boolean, reading = false) {
   if (!p || response.isError) return response
   try {
     const body = JSON.parse(response.content[0]!.text) as Response
     const encode = (v: object) => ({ ...response, content: [{ ...response.content[0]!, text: JSON.stringify(v) }] })
-    const value = enrich(p, actor, body, body, v => fits(encode(v)))
+    const accepts = (v: object) => fits(encode(v))
+    const base = reading ? body : enrich(p, actor, body, body, accepts)
+    const value = reading || ('directives' in base && body.operation) ? delivery(p, actor, base, accepts) : base
     return value === body ? response : encode(value)
   } catch { return response }
+}
+
+// Keep selection and optional observations in the same read transaction. The
+// request owns the selector object. No store, profile or full card goes on the wire.
+type Orders = import('./directive-view.mjs').Current[]
+type Signals = ReturnType<typeof import('./stall-samples.mjs').nextSignals>
+type Choice = { task: Task | null; selection?: { action: string } }
+type Collect = (store: Store, choice: Choice, orders: Orders, signals: (task?: Task) => Signals) => void
+const observers = new WeakMap<object, Collect>()
+
+export function observeNext(query: object, ...args: Parameters<Collect>) {
+  observers.get(query)?.(...args)
+}
+
+export function nextPickup(p: Profile, actor: Actor) {
+  let messages = false
+  let held: Task | undefined
+  let repeat: object | undefined
+  const collect: Collect = (store, choice, orders, read) => {
+    const task = choice.selection?.action === 'continue' ? choice.task : null
+    const signals = read(task ?? undefined)
+    messages = orders.length > 0 || signals.relay
+    if (!task || task.assignment?.holder.sessionUuid !== actor.sessionUuid) return
+    held = task
+    try {
+      const { repeatAdvice } = load('./stalls.mjs') as typeof import('./stalls.mjs')
+      repeat = repeatAdvice(p, store, actor, task, orders, signals.counts)
+    } catch { /* Optional evidence cannot invalidate the selected task. */ }
+  }
+  return {
+    select<T>(query: object, read: () => T) {
+      observers.set(query, collect)
+      try { return read() } finally { observers.delete(query) }
+    },
+    present(response: Wire, fits: (r: Wire) => boolean) {
+      if (response.isError || (!messages && !held)) return response
+      try {
+        const body = JSON.parse(response.content[0]!.text) as Response
+        const encode = (v: object) => ({ ...response, content: [{ ...response.content[0]!, text: JSON.stringify(v) }] })
+        const accepts = (v: object) => fits(encode(v))
+        let result: object = body
+        if (held && body.task?.id === held.id && body.selection?.action === 'continue') {
+          if (repeat && accepts({ ...body, repeat })) result = { ...body, repeat }
+          if (enabled(p)) {
+            try {
+              const { candidates, deliver } = load('./hint-delivery.mjs') as typeof import('./hint-delivery.mjs')
+              result = deliver(p, actor, held.id, candidates(p, held), result, accepts)
+            } catch { /* Keep selection, restrictions and delivery on a hint failure. */ }
+          }
+        }
+        if (messages) result = delivery(p, actor, result, accepts)
+        return result === body ? response : encode(result)
+      } catch { return response }
+    },
+  }
 }
