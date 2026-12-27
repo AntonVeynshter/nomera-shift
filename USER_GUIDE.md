@@ -141,6 +141,14 @@ Each interval has a fixed journal boundary, `through`. Current lease observation
 
 ## Team workflow
 
+**Share a test stand.** Run `resource list` to see who is using it and why. Use [one take and one release](docs/agent-guide.md#reserve-a-shared-resource) for brief work. The next person has one minute by default to confirm. If the lease expires, inspect the previous use before confirming. A sleeping session gets no wakeup. An active or unknown task operation keeps custody until the original operation is reconciled. A reservation gives no machine access.
+
+**Avoid overwriting a shared layout.** Have both editors [declare their paths](docs/agent-guide.md#declare-edits-before-changing-files) and branch before starting. Set `"fileClaims":{"nonMergeable":["**/*.layout"]}` in the project profile to require release or a coordinator's recorded exception. Other collisions produce a warning. Use `files list` for current claims, expired orphans and submitted sets. A submission protects its declared contents through the decision. Use `files compare` to see overlaps from the common base of two committed branches, including renamed files. Direct edits outside the tool become visible only in Git. Neither a warning nor a refusal changes Git or prevents a local edit.
+
+**Schedule visits.** Set `leaseMs` on a role if its work needs a different interval. The default is one hour. [Arrive and leave](docs/agent-guide.md#resume-a-scheduled-task) keep the checkpoint and next step together. The optional time of the next visit produces a warning if it falls after expiry. It creates no timer.
+
+**Keep an accepted review after a shift ends.** Set `"retainReviewerDecision":true` inside the profile's `acceptance` object before review. The reviewer needs authority when deciding and cannot review their own work. The holder can finish later if the scope, result and grants still match. Add the reviewer's UUID to `acceptance.revokedReviewerSessionIds` to withdraw permission immediately. Older decisions need a new review. Without this option, role-based review still requires a live reviewer at finish.
+
 **Plan a handoff.** Give each output its own task, acceptance criterion and next action. Use `--depends-on ID` for a real prerequisite, `--role ROLE` for routing and `--resource ID` for exclusive use of a configured resource. Keep independent work separate so one delayed build does not stop unrelated tasks.
 
 **Choose how to check the result.**

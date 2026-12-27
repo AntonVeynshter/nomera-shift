@@ -128,6 +128,60 @@ Within each group, role criticality and task priority decide first. Equally rank
 
 Use `task next --skip ID` to ignore one task for one read. Filters `--role` and `--resource` combine. Administrators can set `policy.focusTaskIds` to an array of exact task IDs to limit personal recommendations, including continuations. An empty array pauses suggestions. Removing the field restores the whole queue. The text in `currentPriority` remains descriptive. Focus does not change claims, permissions, role join, takeover discovery or assignments. Without an identity the command selects only unassigned work.
 
+### Resume a scheduled task
+
+Keep the same session UUID between visits. Use the usual project and session arguments. For a known task, call once on arrival. Use a fresh request each visit.
+
+```sh
+session arrive --input '{"task":"site","request":"visit-7","nextVisit":"2027-01-08T10:00:00+01:00"}'
+```
+
+Read `state`, `next`, `queue`, `files`, the deadline and any linked run. Save the complete `fence`. A live return leaves the deadline unchanged. A recovered assignment has a new ID and generation. If `files.reclaim` is true, declare the paths again before editing. Inspect the original run before continuing. Preparation, blockers and stop orders still apply. For missing work or a different holder, check the task brief. The command cannot claim an unassigned task or take over from a different UUID.
+
+On departure copy the observed fence into this input. Refresh it after changes. Use `renew` to save a checkpoint or `release` for a handoff.
+
+```sh
+session leave --input '{"task":"site","request":"leave-7","fence":{"revision":2,"assignment":"CURRENT-ID","generation":1,"renewal":0},"mode":"renew","result":"Built site","evidence":"build.log","next":"Check header"}'
+```
+
+Both actions accept an optional ISO `nextVisit` with UTC offset. `RETURN_AFTER_EXPIRY` warns that this return would be late. It never schedules a wakeup or extends the deadline. On a lost response repeat the original input. Replays are historical. After 24 hours the receipt reports only the committed request. On clock reversal wait for the clock to catch up.
+
+For caller-bound MCP with `SHIFT_EXTENSIONS=1`, call `shift_session` with action `arrive` or `leave` and the same JSON string in `input`. Use `brief --task ID`, `resource list` and `files list` for omitted details.
+
+### Reserve a shared resource
+
+Use the usual project and session arguments. For a short site build, skip task creation.
+
+```sh
+resource take --input '{"resource":"site-build","reason":"Preview website","request":"preview-1"}'
+resource list
+resource wait --input '{"resource":"site-build","waitMs":5000}'
+resource release --input '{"resource":"site-build","ticket":"RETURNED-TICKET","request":"preview-end"}'
+```
+
+Only a fresh `owned` reply grants short custody. Save the ticket. A queued response includes your one-based waiting position, the holder, purpose and UTC expiry. Check `brief --me`, `task next` or the notice on `task renew`. A bounded wait ends when your state changes or the limit passes. Sleeping agents are never woken. On `confirm`, repeat take with a new request before `confirmBy`. Use release with your ticket to leave early or cancel a wait. Use task release on a native claim. A same-session native claim can convert your reservation into task custody. Receiving a task consumes your place in its resource queue. Cancelling an active offer gives the next waiter a full confirmation window.
+
+For `expired_unverified`, check the previous process and its output. Only after confirming it stopped, send a fresh take with `checked` equal to the exact `check` value when it is your turn. For `operation`, follow the named task and its original run. Manual confirmation cannot clear run custody. On clock reversal refresh after the clock catches up.
+
+After a lost reply repeat precisely the original request. A replay is historical. Check the list before acting. A new request while waiting preserves your place. Use caller-bound MCP with `SHIFT_EXTENSIONS=1`, tool `shift_resource`, the same action and JSON string in `input`. Large lists use the handoff [fragment protocol](handoffs.md). Filter by resource to inspect one name.
+
+### Declare edits before changing files
+
+With the current task coordinates, make one call before editing. Substitute the observed values and use a unique request.
+
+```sh
+files claim --input '{"task":"site","revision":2,"assignment":"CURRENT-ID","generation":1,"branch":"header","paths":["web/**/*.css","web/header.layout"],"request":"header-1"}'
+files compare --input '{"left":"header","right":"footer"}'
+```
+
+Check `first` and `count`. A warning allows editing. On `FILE_BUSY`, wait for the holder or give a coordinator the exact input and `conflict`. For an agreed exception, the coordinator calls `files allow` with that input, the fingerprint, a fresh request and a public `reason`. Check the recorded exception in `files list`. A changed conflict needs another decision. Further claims on that branch add paths and replace the claim ID. Keep the latest ID.
+
+Use `files check` with branch and paths for a preview. Use project-relative paths. Case and slash direction are ignored. `*` and `?` match within a component. A whole `**` matches zero or more components.
+
+For `files submit`, send the same task coordinates, latest `claim` ID, a fresh request and a `version` identifying the exact submission. Use the same fields without version for `files release`. Submit the full set before requesting review. A decision ends protection, including a required owner decision. Releasing a task clears ordinary claims. Expiry shows them as orphans. Refresh task coordinates on conflict and retry a lost reply unchanged. On `CLOCK_BEHIND`, wait for the clock to catch up. If the file claim expired, recover the task with `session arrive` and declare the paths again. Renewal cannot recover an expired claim.
+
+Use `shift_files` with `SHIFT_EXTENSIONS=1` on caller-bound MCP. Pass the same action and JSON string in `input`. Use the [fragment protocol](handoffs.md) for long reads. Compare needs Git on PATH at the project root and two local branches. Only committed changes are visible there. No component dependency analysis is performed.
+
 ## 2. Recover a lost reply
 
 Keep the original request ID, actor and exact input. First inspect the committed request and current task:
@@ -231,10 +285,12 @@ Do not use `request show` under a verify request ID as evidence that verificatio
 A manual criterion contains nonblank text or an object with `type: "manual"` and a nonblank `description`. The project administrator chooses the admission policy in the existing profile.
 
 - Set `acceptance.manualReviewerRoleIds` to the exact IDs of trusted reviewer roles, for example `["reviewer"]`. This replaces session grants, including old UUIDs. An empty array denies review. Only select roles whose assignments you control. A worker able to obtain one of those assignments can gain review permission for other work. A role name supplied by the caller grants nothing.
-- If the field is absent, `acceptance.manualReviewerSessionIds` remains in effect. An absent or empty session list grants nothing. This legacy mode can explicitly admit a holder for ordinary manual review.
+- If the field is absent, `acceptance.manualReviewerSessionIds` remains in effect. An absent or empty session list grants nothing. Legacy projects without retained decisions can explicitly admit a holder for ordinary manual review.
 - Both lists accept at most 256 distinct entries. UUID comparisons ignore case. In role mode, choose a role with an independent backup if the primary reviewer can also author a change. These are local project permissions and depend on trusted caller identities.
 
-Role admission requires a separate current assignment in a configured role. The role and resource must match. Blocked, preparation, expired and uncertain assignments confer no review permission. Both review and finish check the reviewer's current assignment, including its expiry at commit. A change of reviewer can require a fresh decision by the successor. Historical request replay preserves the original result. The target holder cannot review the target in role mode. Record subject authors for independent review in either mode.
+Role admission requires a separate current assignment in a configured role. The role and resource must match. Blocked, preparation, expired and uncertain assignments confer no new review permission. By default, both review and finish check the reviewer's live assignment through commit. A change of reviewer can require a fresh decision. In either mode, a new submission needs its own review. If the brief says `Stale review`, ask the reviewer to check the latest submitted set before trying to finish. Historical request replay preserves the original result. Record subject authors for independent review in either mode.
+
+With `acceptance.retainReviewerDecision` enabled before review, the decision carries its original authorization. The reviewer can leave after recording it. A successor does not inherit the decision or need to repeat it. Finish still checks current grants, independence, the work holder, run, dependencies, reviewed subject and evidence. A superseding decision requires another check. List a session in `acceptance.revokedReviewerSessionIds` to deny its decisions immediately. Missing historical proof requires a fresh review. A zero live count then describes availability for new reviews. It cannot disqualify an existing decision by itself.
 
 `brief` counts authorized sessions with a live assignment. `brief --task ID` also excludes the holder and declared authors from `reviewers.live`. A zero count displays a warning. A live assignment does not establish that the agent is online. Legacy permission can exist even when no active team member holds it.
 
@@ -684,3 +740,15 @@ For excerpts use task show ID. For an omitted row follow details show REF
 (or shift_details_show) to EOF before acting. The usual one-hour detail
 retention and space eviction apply. Rerun the same selection if a detail
 expires. No server checkpoint is kept.
+
+### Read guidance at pickup
+
+On claim, takeover, role join, renewal, continuation advice and a task brief, read any live restrictions and retained operation first. Each new `knowledge` item includes its source, revision and match reason. Treat `unverified`, `conflict` and `warning` as reasons to inspect the evidence. Hints grant no permissions. A task brief can acknowledge previously delivered IDs with `shown` and no repeated text. Use `knowledge hints --input '{"task":"upload"}'` to reread. A missing hint can mean no space.
+
+To rate a delivered revision, use `knowledge feedback --input '{"task":"upload","id":"retry","revision":1,"vote":"helpful"}'` or vote `irrelevant`. The bound knowledge tool accepts the same action and JSON input as text. Use the same input after a lost reply. Another vote on that delivery conflicts.
+
+### When a step repeats
+
+Read any `repeat` on a renewal, edit or continuation. Inspect the cited evidence, try another approach, check `knowledge hints`, ask a question or arrange a safe handover. This is advice. Always honor stops and inspect retained operations before restarting. A replay carries the original receipt without a new observation.
+
+Use `blockers --stalls --me` or the blockers tool with `{"stalls":true,"me":true}`. Keep the same selector when paging. A long wait or missing history does not prove a lack of work. See [the owner's guide](stalls.md) for gates and thresholds.

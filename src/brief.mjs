@@ -6,8 +6,9 @@ import { nextUpdate } from './next-update.mjs';
 import { briefNote, noteAccess } from './workers/note-access.mjs';
 import { dependencyIds } from './dependency-ids.mjs';
 import { assignmentLimitAdvice, pageTask, pending, runAdvice, runInfo, terminal, uuid } from './inspection.mjs';
-import { assertManualCriterion, independentReviewPolicy, isManualCriterion, normalizeManualReviewerSessionIds, manualReviewerRoles, liveReviewerSeat } from './manual-review-policy.mjs';
+import { assertManualCriterion, independentReviewPolicy, isManualCriterion, normalizeManualReviewerSessionIds, manualReviewerRoles, liveReviewerSeat, isManualReviewer } from './manual-review-policy.mjs';
 import { reviewMatchesTask } from './technical-review-binding.mjs';
+import { reviewAdvice, reviewerPoolPolicy } from './workers/review-authority.mjs';
 import { storedArtifactCriterion } from './artifacts.mjs';
 import { storedDeploymentCriterion } from './verification.mjs';
 import { createHash } from 'node:crypto';
@@ -130,14 +131,14 @@ function reviewerPool(profile, view) {
     if (seat) active.add(seat.sessionUuid);
   }
   const eligible = roles ? [...active] : normalizeManualReviewerSessionIds(profile.acceptance?.manualReviewerSessionIds);
-  return { eligible, active, roleBased: roles !== undefined, policy: roles ?? eligible };
+  return reviewerPoolPolicy(roles, eligible, active, profile.acceptance);
 }
 
 function reviewCoverage(pool, task) {
   const authors = task ? independentReviewPolicy(task.acceptance.criterion)?.authors ?? [] : [];
   const holder = uuid(task?.assignment?.holder);
   const eligible = pool.eligible.filter(id => !authors.includes(id)
-    && (!task || !pool.roleBased || (holder && id !== holder)));
+    && (!task || !pool.separate || (holder && id !== holder)));
   const live = eligible.filter(id => pool.active.has(id) && id !== holder).length;
   return { eligible, coverage: { live, ...(live === 0 &&
     { warning: 'No independent reviewer with a live assignment. Check the reviewer policy and team.' }) } };
@@ -148,7 +149,8 @@ function manualAdvice(task, view, profile, actor, holder, questions, dependencie
   assertManualCriterion(criterion);
   const { eligible } = reviewCoverage(view.reviewers, task);
   const review = task.currentTechnicalReview;
-  if (review?.decision === 'accepted' && eligible.includes(uuid(review.reviewer)) &&
+  if (review?.decision === 'accepted' && (view.retained ? view.retained(review) :
+      eligible.includes(uuid(review.reviewer)) && view.matchesSubmission(review)) &&
       reviewMatchesTask(task, review)) {
     if (!holder) return 'Refer reviewRef to the holder for finish checks';
     if (!authorizeTaskOperation(profile, { action: 'finish', actor, task })) return 'Check finish authority with project owner';
@@ -159,7 +161,7 @@ function manualAdvice(task, view, profile, actor, holder, questions, dependencie
   }
   const reason = review?.decision === 'rejected' ? 'Review rejected. Address feedback. '
     : review ? 'Stale review. ' : '';
-  if (!eligible.length) return reason + (view.reviewers.roleBased && view.reviewers.policy.length
+  if (!eligible.length) return reason + (view.reviewers.roleBased && profile.acceptance.manualReviewerRoleIds.length
     ? 'No live reviewer. Another session must claim a reviewer role task'
     : 'No eligible manual reviewer. Contact project owner');
   return reason + (eligible.includes(uuid(actor)) ? 'task review' : 'Request manual review from an authorized reviewer');
@@ -249,7 +251,7 @@ function compactTask(facts, fits, writeDetail) {
     run: facts.run, externalProcesses: 'unknown', activity: 'unknown', omitted: true,
     detail: 'details:00000000-0000-0000-0000-000000000000',
     ...(facts.directives && { directives: compact(facts.directives) }),
-    ...(facts.knowledgeRef && { knowledgeRef: facts.knowledgeRef }),
+    ...(facts.queue && { queue: { more: 'resource list' } }),
     ...(facts.addressed && { addressed: { count: facts.addressed.count, seq: facts.addressed.seq, seeDetail: true } }),
     restrictions: { seeDetail: true }, blocker: { seeDetail: true }, nextAction: { seeDetail: true },
     ...(access.short && { nextUpdate: access.short }),
@@ -258,7 +260,7 @@ function compactTask(facts, fits, writeDetail) {
   if (!fits(result)) {
     const fallback = { ok: true, scope: 'task', omitted: true,
       warning: 'Identifiers exceed budget. Do not start. Read details first.', detail: result.detail };
-    for (const key of ['directives', 'addressed', 'assignmentStatus', 'nextUpdate', 'knowledgeRef', 'holder', 'assignment', 'expiresAt', 'activity']) {
+    for (const key of ['directives', 'addressed', 'queue', 'assignmentStatus', 'nextUpdate', 'holder', 'assignment', 'expiresAt', 'activity']) {
       if (result[key] != null && fits({ ...fallback, [key]: result[key] })) fallback[key] = result[key];
     }
     requireValue(fits(fallback), 'BRIEF_TOO_LARGE', 'Do not start. Shorten the RPC ID or use task show.');
@@ -272,6 +274,7 @@ function compactTask(facts, fits, writeDetail) {
   };
   const missing = {};
   if (facts.directives && !add('directives', facts.directives)) missing.directives = facts.directives;
+  if (facts.queue && !add('queue', facts.queue)) missing.queue = facts.queue;
   if (facts.addressed && !add('addressed', facts.addressed)) missing.addressed = facts.addressed;
   // Keep the actionable check alongside the run and the three detail
   // markers before spending spare bytes on potentially long notes.
@@ -457,6 +460,8 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
     }
   }
   if (input.me) result.sessionUuid = actor.sessionUuid;
+  if (view.queue) result.queue = fits({ ...result, queue: view.queue, reserve: 'x'.repeat(360) })
+    ? view.queue : { more: 'resource list' };
   if (directives) result.directives = fits({ ...result, directives, reserve: 'x'.repeat(360) })
     ? directives : compact(directives);
   for (const task of page) {
@@ -549,6 +554,10 @@ export function baseBrief(profile, input, actor, context, fits) {
         allowed: authorizeTaskOperation(profile, { action: 'takeover' }) === true,
         goal: profile.goal, currentPriority: profile.currentPriority };
       view.reviewers = reviewerPool(profile, view);
+      view.matchesSubmission = record => store.matchesSubmission(record);
+      if (options.retainReviewerDecision) view.retained = record => reviewAdvice(store.reviewProof(record),
+        view.roles, profile.acceptance.manualReviewerRoleIds, (id, seat) => isManualReviewer(profile, id, seat));
+      view.queue = store.personalQueue?.(actor, view.now);
       if (scope !== 'task') return listBrief(store, view, input, scope, actor, fits, excluded, context,
         detailWriter(profile, { operationContext: context }));
       requireValue(view.byId.has(input.task), 'TASK_NOT_FOUND', 'Task not found.');
@@ -556,16 +565,16 @@ export function baseBrief(profile, input, actor, context, fits) {
       requireValue(view.byId.get(task.id)?.revision === task.revision &&
         view.byId.get(task.id)?.assignment?.renewalNumber === task.assignment?.renewalNumber, 'BRIEF_STALE', 'Refresh the task brief.');
       const facts = taskFacts(store, task, view, actor, context, profile);
+      if (view.queue) facts.queue = view.queue;
       const incoming = notice(addresses(store.handoffs()).get(task.id), task.id, task.assignment?.id);
       if (incoming) facts.addressed = incoming;
       const info = taskNotice(store.directives(), actor, task);
       if (info) facts.directives = info;
       const knowledge = profile.knowledge?.enabled === true
-        ? createRequire(import.meta.url)('./workers/knowledge.mjs') : null;
-      const hints = knowledge?.suggestions(profile, task);
-      if (hints?.length) facts.knowledgeRef = { count: hints.length, see: 'knowledge hints' };
+        ? createRequire(import.meta.url)('./workers/hint-delivery.mjs') : null;
+      const hints = knowledge?.candidates(profile, task);
       const result = compactTask(facts, fits, detailWriter(profile, { operationContext: context }));
-      return hints?.length ? knowledge.enrich(hints, result, fits) : result;
+      return hints?.length ? knowledge.deliver(profile, actor, task.id, hints, result, fits) : result;
     });
   } finally { store.close(); }
 }

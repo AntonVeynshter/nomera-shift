@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module';
 import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
+import { withQueue } from './workers/queue-state.mjs';
+import { liveBasis, assertSeparate, consumeGrant, authorizedGrant } from './workers/review-authority.mjs';
 import { addresses, notice } from './workers/addresses.mjs';
 import { recordHolderWork, renewalMessage, renewalConflict } from './workers/assignment-view.mjs';
 import { recordNextUpdate } from './next-update.mjs';
@@ -706,6 +708,10 @@ function createStore(options = {}, snapshotOnly = false) {
     }
   }
 
+  const reviewRole = roleId => activeView.rolePolicy.header !== null ? currentRoleDefinition(roleId)
+    : roleCapacities.has(roleId) ? { id: roleId, scope: roleResources.has(roleId) ? 'resource' : 'project',
+      resource: roleResources.get(roleId) } : null;
+
   function requireReviewerSeat(target, actor, consuming = false) {
     const id = holderSessionUuid(target.assignment?.holder);
     if (!id || id === actor.sessionUuid.toLowerCase()) {
@@ -715,16 +721,14 @@ function createStore(options = {}, snapshotOnly = false) {
     }
     const now = serverNow();
     for (const roleId of reviewRoles) {
-      const role = activeView.rolePolicy.header !== null ? currentRoleDefinition(roleId)
-        : roleCapacities.has(roleId) ? { id: roleId, scope: roleResources.has(roleId) ? 'resource' : 'project',
-          resource: roleResources.get(roleId) } : null;
+      const role = reviewRole(roleId);
       if (!role) continue;
       for (const { task } of roleTaskRows(roleId)) {
         const seat = liveReviewerSeat(task, role, now);
         if (!seat || seat.sessionUuid !== actor.sessionUuid.toLowerCase()) continue;
         // Pin both the seat row and its expiry through the actual SQLite commit.
         readTask(task.id, false);
-        activeView.reviewerSeat = { role: roleId, sessionUuid: seat.sessionUuid, expiresMs: seat.expiresMs };
+        activeView.reviewerSeat = liveBasis(role, task, seat, options.retainReviewerDecision);
         return;
       }
     }
@@ -734,7 +738,10 @@ function createStore(options = {}, snapshotOnly = false) {
   }
 
   function allowed(action, task, input, actor, explicit = false, ownerAuthorization) {
-    if (action === 'technical_review' && reviewRoles) requireReviewerSeat(task, actor, input?.consumeReviewRef !== undefined);
+    if (action === 'technical_review' && options.retainReviewerDecision)
+      assertSeparate(holderSessionUuid(task.assignment?.holder), actor);
+    if (action === 'technical_review' && reviewRoles && !activeView.proof)
+      requireReviewerSeat(task, actor, input?.consumeReviewRef !== undefined);
     const answer = hookResult(authorize, { action, task, input, actor, projectId,
       ...(activeView.reviewerSeat && { reviewerSeat: activeView.reviewerSeat }) }, ownerAuthorization);
     if (answer === false || (explicit && answer !== true)) fail('NOT_AUTHORIZED', action === 'technical_review' && !reviewRoles
@@ -1091,6 +1098,7 @@ function createStore(options = {}, snapshotOnly = false) {
       const dependenciesReady = dependenciesComplete(task);
       if (!dependenciesReady && !hasUnreconciledRun(task)) continue;
       if (resourceOccupant(task, t) || !roleAvailability(task, candidateActor, t).available) continue;
+      if (task.resource && sqliteCall('queueBlocks', { resource: task.resource, task: task.id, actor: candidateActor, at: t })) continue;
       if (task.assignment === null && candidateActor) {
         // Ordinary claims deny only explicit false; the eventual mutation checks again.
         task = readTask(task.id);
@@ -1467,6 +1475,8 @@ function createStore(options = {}, snapshotOnly = false) {
         t = serverNow();
         owner = ownerAuthorization(captured, t);
       }
+      if (operation === 'technical_review')
+        hookCache.reviewSet ??= { manifest: sqliteCall('manifest', { taskId: targetId }) };
       allowed(operation, before, effectiveInput, actor, owner === null &&
         ['edit', 'cancel', 'reopen', 'author_acceptance', 'finish', 'launch', 'reassign', 'takeover', 'technical_review'].includes(operation), owner);
       t ??= serverNow();
@@ -1534,7 +1544,7 @@ function createStore(options = {}, snapshotOnly = false) {
         expectedPolicyRevision: activeView.rolePolicy.header?.revision ?? null,
         target: { id: task.id, expectedNativeRevision: before ? activeView.tasks.get(before.id).nativeRevision : null, task },
         readGuards: [...activeView.readGuards].map(([id, nativeRevision]) => ({ id, nativeRevision })),
-        resourceChanges, event,
+        resourceChanges, event, ...(options.sessionCommit && { sessionCommit: options.sessionCommit }),
         receipt: { requestId, digest, operation, at: iso(t), requestCanonical, result: response },
         ...((['transfer', 'wait', 'resume', 'finish', 'launch', 'renew', 'bind_resource'].includes(operation) ||
           (operation === 'handoff' && details.holderAction) ||
@@ -1543,7 +1553,11 @@ function createStore(options = {}, snapshotOnly = false) {
           ? { validUntilMs: assignmentExpiryMs(before.assignment) } : {}),
         ...(operation === 'takeover' ? { takeoverExpiryMs: assignmentExpiryMs(before.assignment) } : {}),
       };
-      if (activeView.reviewerSeat) {
+      if (operation === 'technical_review')
+        commitInput.reviewWrite = { operation: 'record', seat: activeView.reviewerSeat ?? null,
+          retain: options.retainReviewerDecision === true, ...hookCache.reviewSet };
+      if (activeView.consumingReview) commitInput.reviewWrite = { operation: 'consume', proof: activeView.proof };
+      if (activeView.reviewerSeat && !activeView.proof) {
         commitInput.validUntilMs = Math.min(commitInput.validUntilMs ?? Infinity, activeView.reviewerSeat.expiresMs);
       }
       if (owner !== null) {
@@ -1755,11 +1769,14 @@ function createStore(options = {}, snapshotOnly = false) {
     const resolved = resolveTechnicalReviewEvent({
       event, task, verification, projectId,
       authorizeReview({ input, actor }) {
-        // Current policy is rechecked; stored reviewer identity alone is no grant.
+        if (options.retainReviewerDecision) Object.assign(activeView, consumeGrant(
+          authorizedGrant(sqliteCall('reviewProof', { record: task.currentTechnicalReview }), reviewRoles, reviewRole)));
+        // A retained decision still needs current policy authorization.
         allowed('technical_review', task, input, actor, true);
         return true;
       },
     });
+    activeView.consumingReview = true;
     pinnedReviewArtifact(resolved.reviewRecord.artifact, resolved.reviewRecord.artifact.ref);
     return resolved;
   }
@@ -2075,6 +2092,10 @@ function createStore(options = {}, snapshotOnly = false) {
             : overview(items, filters.actor, orderedCandidates(filters), filters);
           if (info) result.directives = info;
         }
+        if (filters.personal && result.selection) {
+          const queue = store.personalQueue(filters.actor, t);
+          if (queue) result.selection.queue = queue;
+        }
         if (filters.personal === true || advice) return result;
         return result.task && result.directives ? { ...result.task, directives: result.directives } : result.task;
       }));
@@ -2094,6 +2115,13 @@ function createStore(options = {}, snapshotOnly = false) {
       if (hookResult(authorize, { action: 'directive', actor: caller, projectId }) !== true)
         fail('NOT_AUTHORIZED', 'A coordinator or worker administrator is required.');
       return sqliteCall('recordDirective', { data, actorId: caller.sessionUuid });
+    },
+
+    reviewProof(record) { return sqliteCall('reviewProof', { record }); },
+    matchesSubmission(record) { return sqliteCall('matchesSubmission', { record }); },
+
+    personalQueue(actor, at = serverNow()) {
+      return actor?.sessionUuid && observeCollectionResult(sqliteCall('personalQueue', { actor, at }));
     },
 
     handoffs() { return observeCollectionResult(sqliteCall('handoffs')); },
@@ -2245,7 +2273,7 @@ function createStore(options = {}, snapshotOnly = false) {
     },
 
     renewTask(id, input, ctx, options) {
-      return mutation('renew', id, input, ctx, (task, data, c, t) => {
+      const outcome = mutation('renew', id, input, ctx, (task, data, c, t) => {
         activeTask(task);
         held(task, c, t);
         const renewalNumber = observedRenewalNumber(task, c.expectedRenewalNumber);
@@ -2262,6 +2290,7 @@ function createStore(options = {}, snapshotOnly = false) {
         if (nextAction !== undefined) task.nextAction = nextAction;
         return { task };
       }, options);
+      return options?.includeOutcome ? withQueue(outcome, () => store.personalQueue(ctx.actor)) : outcome;
     },
 
     reassignTask(id, input, ctx, options) {

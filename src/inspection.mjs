@@ -32,7 +32,7 @@ export function schema(changes) {
   const id = { type: 'string', minLength: 1, maxLength: 200 };
   const token = { type: 'string', minLength: 1, maxLength: 512 };
   return { type: 'object', additionalProperties: false, properties: {
-    task: id, role: id, me: { type: 'boolean' }, page: token, ...(changes && { after: token }),
+    task: id, role: id, me: { type: 'boolean' }, page: token, ...(changes ? { after: token } : { stalls: { type: 'boolean' } }),
   } };
 }
 

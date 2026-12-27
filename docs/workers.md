@@ -155,3 +155,13 @@ Launch the existing [caller-bound server](mcp-caller-mode.md) with `SHIFT_EXTENS
 ## Hybrid memory
 
 See [actions, CLI and MCP examples](hybrid.md) for coverage, recovery, graph traversal, local retrieval and opt-in worker calls.
+
+## Configure pickup guidance
+
+With Knowledge enabled, use the existing index, `limit` and `briefTokens`. No additional service or model is involved. Keep owner instructions in directives. Identify authoritative documentation under `decisions` and provide evidence for owner or confirmed manual records. Retire obsolete records with replacement or withdrawal. The decision category alone does not establish authority.
+
+Connect a record to a task through `tasks`, to a role through `role`, to a path through `files`, or to a resource through a typed link to `Resource:printer`. A task can include `parent:catalogue`, `#returns` or `lib/index.ts` in its source, title or plan. Use `related:["#returns"]` or a typed tag link for a matching label. The matcher also uses native dependencies. These text annotations never create real dependencies. Normalized Russian and German endings support mixed text. Weak matches across unrelated fields are filtered. Read explicit search results when a paraphrase or a short term is missing.
+
+A source label identifies provenance. Declare file matches in `files`, `artifacts` or typed file links. An owner record, decision or constraint tied to specific tasks only applies to those tasks and their explicit children or dependents. A shared file, resource or tag cannot extend that scope. A task brief allocates space to the checkpoint and its evidence before considering even a short hint reference.
+
+The [agent instructions](agent-guide.md#read-guidance-at-pickup) cover feedback. Each project keeps a local `hint-delivery.sqlite` in its private directory. The deliveries table stores project, session, task, entry, revision, time and optional vote. Count votes by value for a descriptive sample only. They never suppress, confirm or revoke anything. The first successful rendering records the delivery, so an interrupted connection may require an explicit reread. Constraints and owner guidance stay eligible at every pickup. Native restrictions, blockers and recovery always take priority. Removing this ledger offline resets delivery and vote history without changing task state. Rollback requires only the older build.

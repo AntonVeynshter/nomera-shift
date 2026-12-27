@@ -1,4 +1,6 @@
 import { isAbsolute } from 'node:path';
+import { reviewSettings } from './workers/review-authority.mjs';
+export { reviewSettings };
 import { requireValue } from './errors.mjs';
 import { isRoleId, assignmentState } from './roles.mjs';
 
@@ -41,6 +43,7 @@ export function liveReviewerSeat(task, role, now) {
 export function isManualReviewer(profile, sessionUuid, seat) {
   if (!validUuid(sessionUuid)) return false;
   try {
+    if (reviewSettings(profile?.acceptance).includes(sessionUuid.toLowerCase())) return false;
     const roles = manualReviewerRoles(profile?.acceptance?.manualReviewerRoleIds);
     if (roles) return roles.includes(seat?.role) && seat.sessionUuid === sessionUuid.toLowerCase();
     return normalizeManualReviewerSessionIds(profile?.acceptance?.manualReviewerSessionIds)

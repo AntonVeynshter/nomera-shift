@@ -36,11 +36,11 @@ import { taskReceiptFacts, formatTaskReceipt, projectCommittedRequest, projectMa
 import { TASK_OPERATION_REGISTRY, normalizeTaskOperationCLI, normalizeTaskOwnerContextCLI, dispatchTaskOperation, authorizeTaskOperation, inspectFinalRelease, isDefiniteTaskRefusal, storedTextRefusal } from './task-operations.mjs';
 import { normalizeRequestPageCLI, readRequestReceiptPage, requestPageFailure } from './request-receipt-page.mjs';
 import { missingRenewalFences } from './workers/assignment-view.mjs';
-
+import { pickupLine } from './workers/pickup.mjs';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CLI_INPUT_BUFFER_BYTES = 65536;
-const BOOLEAN_FLAGS = new Set(['compact', 'all', 'me', 'takeovers', 'missing-id', 'unassigned', 'question', 'release', 'prepare', 'requires-author-acceptance', 'source-only', 'intent-only', 'help', 'version']);
+const BOOLEAN_FLAGS = new Set(['compact', 'all', 'me', 'stalls', 'takeovers', 'missing-id', 'unassigned', 'question', 'release', 'prepare', 'requires-author-acceptance', 'source-only', 'intent-only', 'help', 'version']);
 const GLOBAL_FLAGS = new Set(['project', 'agent-id', 'agent', 'request-id', 'revision', 'assignment', 'generation', 'help', 'version']);
 const TASK_AUTHOR_ACTIONS = new Set(['edit', 'close-as-not-relevant', 'takeover', 'reopen']);
 const TASK_AUTHOR_NEUTRAL_FIELDS = new Set(['title', 'source', 'priority', 'next']);
@@ -50,7 +50,7 @@ const OPTIONS = {
     ...TASK_OPERATION_REGISTRY[action].cli.booleanFlags,
   ]])),
   ...ROLE_POLICY_CLI_OPTIONS,
-  blockers: ['task', 'role', 'me', 'page'],
+  blockers: ['task', 'role', 'me', 'page', 'stalls'],
   changes: ['task', 'role', 'me', 'after', 'page'],
   brief: ['task', 'role', 'me', 'takeovers', 'offset', 'snapshot'],
   doctor: [],
@@ -298,7 +298,7 @@ async function runTaskAuthorOperation(profile, input, actor, {
     });
     requireValue(Buffer.byteLength(output, 'utf8') <= MAX_OUTPUT_BYTES,
       'OUTPUT_ID_BUDGET_EXCEEDED', 'The task application reply exceeds its output budget.');
-    response = { output, exitCode: 0 };
+    response = { output: pickupLine(profile, actor, result, output), exitCode: 0 };
   } catch (error) { failure = error; }
   finally {
     try { connection?.close(); }
@@ -583,7 +583,7 @@ function help() {
       'nomera-shift request show --help', 'nomera-shift history [--task ID]', 'nomera-shift details show details:UUID [--offset N]',
       'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] [--limit N] | show MESSAGE_ID',
       'nomera-shift deployment list | show ID | verify ID | compare ID',
-      'nomera-shift command check REF [--resource ID]', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
+      'nomera-shift command check REF [--resource ID]', 'nomera-shift game|usage|agents --help', 'nomera-shift resource|files|session|directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
     globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID',
   };
 }
@@ -733,7 +733,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       // An observation document cannot stand in for the complete task result.
       writeDetail: writeDetail ? () => writeDetail(value) : undefined,
     });
-    if (!taskStartCommand || !committedResult || !value.task) return { output, exitCode };
+    if (!taskStartCommand || !committedResult || !value.task) return { output: pickupLine(profile, actor, value, output), exitCode };
     // The nested task is current. Admission coordinates belong to the original
     // callback result and must survive the generic task projection unchanged.
     const projected = JSON.parse(output);
@@ -837,7 +837,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     }
   };
   const mutationOptions = { includeOutcome: true };
-  const mutationOutput = ({ result, replayed }, presentation = {}, expected = {}) => {
+  const mutationOutput = ({ result, replayed, queue }, presentation = {}, expected = {}) => {
     const facts = taskReceiptFacts(result, { requestId, projectId: profile.projectId,
       actorId: actor.sessionUuid, ...expected });
     requireValue(facts && typeof replayed === 'boolean', 'TASK_OPERATION_RESULT_INVALID',
@@ -850,7 +850,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     }
     committedResult = result;
     committedReplayed = replayed;
-    return finishOutput({ ok: true, ...result, ...presentation, replayed });
+    return finishOutput({ ok: true, ...result, ...presentation, ...(queue && { queue }), replayed });
   };
   const onReplayMatch = history => {
     const expected = { requestId, projectId: profile.projectId, actorId: actor.sessionUuid,
@@ -895,7 +895,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
           (positional[2] === undefined || positional[2] === 'help'))));
     if (!helpOnly && flags.project !== undefined &&
         !(positional[0] === 'task' && TASK_AUTHOR_ACTIONS.has(positional[1]))) required(flags, 'project');
-    if (['ai', 'knowledge', 'handoff', 'directive'].includes(positional[0])) {
+    if (['ai', 'knowledge', 'handoff', 'directive', 'resource', 'files', 'session'].includes(positional[0])) {
       const { invoke, help } = await import('./workers/gateway.mjs');
       const [scope, action] = positional;
       if (flags.help || !action || action === 'help') return finishOutput(help(scope));
@@ -905,7 +905,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       profile = discoverProject(cwd, flags.project, { purpose: 'task', capability: 'task' });
       const value = await invoke(profile, actor, scope, { action, input: flags.input, snapshot: flags.snapshot,
         offset: flags.offset === undefined ? 0 : integer(flags.offset, 'offset') },
-        item => Buffer.byteLength(JSON.stringify(item)) < MAX_OUTPUT_BYTES);
+        item => Buffer.byteLength(JSON.stringify(item)) < MAX_OUTPUT_BYTES, false, operationContext);
       return { output: JSON.stringify(value) + '\n', exitCode: value.ok ? 0 : 1 };
     }
     if (positional[0] === 'game') return runGameCLI({ flags, positional }, { cwd, env, operationContext });
@@ -1107,6 +1107,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
     if (flags.help && positional[0] === 'blockers') return finishOutput({
       ok: true, usage: 'nomera-shift blockers [--task ID | --role ID | --me] [--page PAGE] --project PATH [--agent-id UUID --agent NAME]',
       examples: ['nomera-shift blockers --project .', 'nomera-shift blockers --task build --project .'],
+      stalls: 'Add --stalls for repeated steps, current errors, review returns, waits and coverage.',
       result: 'Overview or unmet graph. Repeat the selector and caller with --page. On stale restart. See task show ID or details show REF.',
       counts: 'Distinct dependents and tasks losing their last prerequisite if this task completes. Other gates can remain. No automatic claim or launch.',
     });
@@ -1156,7 +1157,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
       detailOperationContext = createExecutionContext({ operationContext });
       requireValue(positional.length === 1, 'ARGUMENT_INVALID', 'See command help.');
       if (flags['agent-id'] !== undefined || flags.agent !== undefined || env.NOMERA_SHIFT_SESSION_ID) actor = identity(flags, env);
-      const input = optionalValues(flags, { task: 'task', role: 'role', me: 'me', after: 'after', page: 'page' });
+      const input = optionalValues(flags, { task: 'task', role: 'role', me: 'me', after: 'after', page: 'page', stalls: 'stalls' });
       const { validateSelection } = await import('./inspection.mjs');
       validateSelection(input, actor);
       const read = group === 'changes' ? (await import('./changes.mjs')).readChanges

@@ -1,3 +1,4 @@
+import { pickupWire } from './workers/pickup.mjs';
 import { gameAdvice } from './workers/game-diagnostics.mjs';
 import { assignmentStatus, inlineAssignmentStatus, renewalConflict } from './workers/assignment-view.mjs';
 import { compact as compactDirectives, withNotices } from './workers/directive-view.mjs';
@@ -2791,7 +2792,7 @@ function taskOperationOutput(profile, outcome, actor, writerFactory, operationCo
     return detail;
   };
   const value = { ok: true, kind: 'task-mutation', ...outcome.result, ...presentation, replayed: outcome.replayed,
-    ...(outcome.directives && { directives: outcome.directives }) };
+    ...(outcome.queue && { queue: outcome.queue }), ...(outcome.directives && { directives: outcome.directives }) };
   for (const maxBytes of [1792, 1536, 1280, 1024]) {
     let projected;
     try {
@@ -2802,7 +2803,7 @@ function taskOperationOutput(profile, outcome, actor, writerFactory, operationCo
       throw error;
     }
     const result = textResult({ ...projected, committed: true, replayed: outcome.replayed });
-    if (taskMutationResultFits(result, rpcId)) return result;
+    if (taskMutationResultFits(result, rpcId)) return pickupWire(profile, actor, result, v => taskMutationResultFits(v, rpcId));
   }
   fail('MCP_TASK_OUTPUT_UNAVAILABLE', 'The committed task summary could not fit the transport envelope.');
 }
@@ -3256,7 +3257,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
         const { invoke } = await import('./workers/gateway.mjs');
         const profile = currentProfile(scope, false, 'task', 'task', operationContext, true);
         const result = await invoke(profile, binding.actor, request.params.name.split('_').at(-1),
-          request.params.arguments, v => taskResultFits(textResult(v), context.mcpReq.id), true);
+          request.params.arguments, v => taskResultFits(textResult(v), context.mcpReq.id), true, operationContext);
         return textResult(result, result.ok === false);
       } catch (error) { return safeToolError(error); }
     }
@@ -3639,7 +3640,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
       else if (deploymentObservations)
         result = deploymentObservationResult(profile, deploymentObservationsInput, context.mcpReq.id, { operationContext });
       else if (taskNext)
-        result = taskNextResult(profile, taskNextInput, context.mcpReq.id, binding?.actor);
+        result = pickupWire(profile, binding?.actor, taskNextResult(profile, taskNextInput, context.mcpReq.id, binding?.actor), v => taskResultFits(v, context.mcpReq.id));
       else if (outboxList)
         result = outboxListResult(profile, outboxListInput, binding.actor, context.mcpReq.id, operationContext);
       else if (outboxShow)
@@ -3666,7 +3667,7 @@ function buildReadOnlyServer(scope, env, inventoryReader = readTaskInventory, ta
         else if (request.params.name === 'shift_roles_list')
           result = roleItems(data, parsed.value, 'list', data.rows.map(roleSummary), context.mcpReq.id);
         else if (request.params.name === 'shift_roles_show') result = roleShow(data, parsed.value, context.mcpReq.id);
-        else result = roleNext(data, parsed.value, context.mcpReq.id);
+        else result = pickupWire(profile, binding?.actor, roleNext(data, parsed.value, context.mcpReq.id), v => taskResultFits(v, context.mcpReq.id));
         requireValue(taskResultFits(result, context.mcpReq.id), 'MCP_OUTPUT_TOO_LARGE', MESSAGES.MCP_OUTPUT_TOO_LARGE);
       }
       else fail('MCP_TOOL_NOT_FOUND', MESSAGES.MCP_TOOL_NOT_FOUND);

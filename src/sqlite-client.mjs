@@ -1,5 +1,9 @@
+import { observeTask } from './workers/stall-samples.mjs';
 import { createRequire } from 'node:module';
 import { editions, heads, journal, stopped, writeEntry } from './workers/directive-view.mjs';
+import { guardFileLease, nativeFileChange } from './workers/file-state.mjs';
+import { commitReview, manifest, matchesSubmission, readProof } from './workers/review-authority.mjs';
+import { guardResourceLease, nativeQueueChange, personalQueue, queueBlocks } from './workers/queue-state.mjs';
 import { deliveries } from './workers/addresses.mjs';
 import fs from 'node:fs';
 import { dirname } from 'node:path';
@@ -1014,6 +1018,8 @@ export function createSqliteClient({
             { taskId: target.id, expectedRenewalNumber: request.expectedRenewalNumber,
               actualRenewalNumber: assignment?.renewalNumber ?? null });
         }
+        guardFileLease(db, currentTask);
+        guardResourceLease(db, currentTask);
       }
       const seen = new Set();
       for (const change of resources) {
@@ -1038,10 +1044,15 @@ export function createSqliteClient({
       writeTaskRecord(db, preparedTask, taskRevision, taskRecordOptions());
       writeTaskProjection(db, target.task, taskRevision, taskRecordOptions());
       for (const change of resources) {
-        writeRecord('resources', change.resourceId,
-          change.previous ? nextRevision(change.previous.native_revision) : '1', change.json);
+        const revision = change.previous ? nextRevision(change.previous.native_revision) : '1';
+        nativeQueueChange(db, change.resourceId, change.record.taskId, revision, now, fail);
+        writeRecord('resources', change.resourceId, revision, change.json);
       }
+      input.sessionCommit?.(target.task, db, now(), () => sqlBudget(active), retainLeaseDeadline);
+      if (input.reviewWrite) commitReview(db, input.reviewWrite, target.task.currentTechnicalReview);
+      nativeFileChange(db, target.task, event?.action);
       writePreparedRequest(db, committed, taskRecordOptions());
+      observeTask(db, target.task, receipt, committed.event);
       putMetadata('ledger', JSON.stringify({
         seq: eventSeq ?? current.seq, nativeRevision: nextRevision(current.nativeRevision),
       }));
@@ -1434,6 +1445,10 @@ export function createSqliteClient({
     if (op === 'init') return atomic(true, () => ({ projectId, initialized: initialize() }), true, control);
     if (op === 'import') return importData(input.data, control);
     if (op === 'commit') return prepareCommitInput(input, control)();
+    if (op === 'coordination') return finish(atomic(input.write, () => {
+      identity();
+      return input.work(db, now(), () => sqlBudget(active), retainLeaseDeadline);
+    }, false, control));
     if (op === 'recordDirective') return finish(atomic(true, () => {
       identity();
       const { prepareDirective } = createRequire(import.meta.url)('./workers/directives.mjs');
@@ -1503,11 +1518,16 @@ export function createSqliteClient({
         case 'getRolePolicy': return rolePolicy(input.roleIds);
         case 'getRequest': return requestEvidence(input.requestId, input.expectedDigest);
         case 'getRequestEvent': return readRequestEvent(db, input.requestId, taskRecordOptions());
+        case 'reviewProof': return readProof(db, input.record);
+        case 'manifest': return manifest(db, input.taskId);
+        case 'matchesSubmission': return matchesSubmission(db, input.record);
         case 'maintenanceStatus': return maintenanceObservation;
         case 'directives': {
           const values = (input.history ? journal : heads)(db, () => sqlBudget(active));
           return values.length ? editions(values, input.at ?? now(), input.history) : [];
         }
+        case 'personalQueue': return personalQueue(db, input.actor, input.at);
+        case 'queueBlocks': return queueBlocks(db, input.resource, input.actor, input.task, input.at);
         case 'handoffs': return deliveries(db, () => sqlBudget(active));
         case 'events': {
           const { afterSeq = 0, taskId = null, limit = 100 } = input;

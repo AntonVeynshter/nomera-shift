@@ -84,6 +84,8 @@ export interface Store {
     hasMore: boolean
   }
   claimTask(id: string, input: object, ctx: object): unknown
+  takeoverTask(id: string, input: object, ctx: object): unknown
+  renewTask(id: string, input: object, ctx: object): unknown
   releaseTask(id: string, input: object, ctx: object, options: {includeOutcome: true}): {replayed: boolean}
   createTask(input: object, ctx: object): unknown
   commentTask(id: string, input: object, ctx: object): unknown

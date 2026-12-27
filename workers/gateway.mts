@@ -4,12 +4,16 @@ import { knowledge } from './knowledge.mjs'
 import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs'
 
 const actions = {
+  session: ['arrive', 'leave'],
+  files: ['claim', 'check', 'list', 'release', 'allow', 'submit', 'compare'],
+  resource: ['take', 'release', 'list', 'wait'],
   directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show'],
   handoff: ['publish', 'replace', 'withdraw', 'read', 'link', 'inbox', 'outbox', 'show'],
   knowledge: [
     'init',
     'index',
     'hints',
+    'feedback',
     'diagnose',
     'coverage',
     'retry',
@@ -51,7 +55,7 @@ const actions = {
     'resolve',
   ],
 }
-const group = z.enum(['knowledge', 'ai', 'handoff', 'directive'])
+const group = z.enum(['knowledge', 'ai', 'handoff', 'directive', 'resource', 'files', 'session'])
 const input = z.strictObject({
   action: z.string().min(1).max(32),
   input: z.string().max(60000).optional(),
@@ -62,6 +66,8 @@ const input = z.strictObject({
     .optional(),
 })
 const readable = new Set([
+  'compare',
+  'check',
   'list',
   'show',
   'hints',
@@ -117,6 +123,7 @@ export async function invoke(
   args: unknown,
   fits: (v: object) => boolean,
   mcp = false,
+  context?: object,
 ) {
   try {
     check(bytes(args) <= 65536, 'INPUT_TOO_LARGE')
@@ -130,10 +137,27 @@ export async function invoke(
     const data: unknown = encoded ? JSON.parse(encoded) : {}
     guard({ actor, data })
     let result: object
-    if (key === 'directive') result = (await import('./directives.mjs')).directive(p, actor, action, data)
+    if (key === 'session') {
+      const { sessionAction } = await import('./session.mjs')
+      const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext()
+      return sessionAction(p, actor, action, data, budget, fits)
+    }
+    if (key === 'files') {
+      const { filesAction } = await import('./files.mjs')
+      const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext()
+      result = filesAction(p, actor, action, data, budget, fits)
+      if (!readable.has(action)) return result
+    } else if (key === 'resource') {
+      const { resourceAction, shortResource } = await import('./resource.mjs')
+      const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext()
+      result = await resourceAction(p, actor, action, data, budget, fits)
+      if (action !== 'list' && action !== 'wait') return shortResource({ ok: true, ...result }, fits)
+    } else if (key === 'directive') result = (await import('./directives.mjs')).directive(p, actor, action, data)
     else if (key === 'handoff') result = (await import('./handoff.mjs')).handoff(p, actor, action, data)
     else if (key === 'knowledge') {
-      if (action === 'recall' && offset > 0) {
+      if (action === 'feedback') result = (await import('./hint-delivery.mjs')).feedback(p, actor, data)
+      else if (action === 'hints') result = (await import('./hint-delivery.mjs')).requestedHints(p, data)
+      else if (action === 'recall' && offset > 0) {
         admin(actor)
         const fallback = snapshot?.split('.')[1]
         const current = await (await import('./hybrid.mjs')).memory(p, actor, 'hybrid', data)
@@ -184,7 +208,7 @@ export async function invoke(
 }
 export const toolsForCaller = () =>
   Object.entries(actions).map(([name, ops]) => ({
-    name: 'shift_' + name,
+    name: ['resource', 'files', 'session'].includes(name) ? 'shift_' + name : 'shift_' + name,
     description:
       'Optional ' +
       name +
@@ -212,6 +236,21 @@ export const toolsForCaller = () =>
 export const help = (scope: string) => ({
   ok: true,
   actions: actions[group.parse(scope)],
+  ...(scope === 'session' && {
+    arrive: 'Use {task,request,nextVisit?} to resume only your own assignment. Keep the returned fence.',
+    leave: 'Use {task,request,fence,result,evidence,next,mode,nextVisit?}. Choose renew or release.',
+    timing: 'Use ISO timestamps with a UTC offset. Check the original operation before continuing.',
+  }),
+  ...(scope === 'files' && {
+    claim: 'Use {task,revision,assignment,generation,branch,paths,request}. Check {branch,paths} without writing.',
+    release: 'Use the same task fences with claim and a fresh request. Submit also needs version.',
+    review: 'List {} or {task}. Compare {left,right} local branches. A coordinator can allow with conflict and reason.',
+  }),
+  ...(scope === 'resource' && {
+    take: 'Use {resource,reason,request}. Confirm an offer with a fresh request. Set checked to the inspected stale ticket.',
+    release: 'Use {resource,ticket,request}. Save the ticket from take. Reuse an identical request on retry.',
+    read: 'List {} or {resource}. Wait {resource,waitMs} up to 15000 ms. No background wakeup.',
+  }),
   ...(scope === 'directive' && {
     publish:
       'Use {id, request, scope, effect: stop or notice, text, expiresAt?}. Times use UTC with milliseconds.',
@@ -235,7 +274,7 @@ export const help = (scope: string) => ({
     memory:
       'Build a local projection with build. Use hybrid {q,context?}, graph {from,to?} and coverage. See docs/hybrid.md.',
     hints:
-      'Use {task} for brief suggestions. Operator diagnose accepts {task?, after?} and returns safe references and reason codes.',
+      'Use {task} for suggestions. Feedback takes {task,id,revision,vote} with helpful or irrelevant. Operator diagnose accepts {task?, after?} and returns safe references and reason codes.',
   }),
   input: '--input JSON --agent-id UUID --project PATH. Follow nextOffset using --offset N --snapshot HASH.',
 })

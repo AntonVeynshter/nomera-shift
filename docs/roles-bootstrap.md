@@ -27,7 +27,7 @@ The template creates six project roles with one slot each. It creates no tasks o
 
 A task with a written criterion is finished after another session accepts it. The template sets `acceptance.manualReviewerRoleIds` to `["reviewer"]`. A session can review while it holds a live assignment in that role, and never for a task it holds itself.
 
-Create one standing task for the reviewer's seat. The reviewer claims it, reviews other tasks and keeps it until their holders have finished. `task finish` checks the seat again. If the reviewer has left, a new one must review again. Afterwards release the seat for the next reviewer.
+Create a task for the reviewer's seat. Under the standard policy keep it until holders finish, since `task finish` checks the seat again. A successor may need to review again after release. To let the reviewer leave immediately after a decision, enable [retained decisions](agent-guide.md#4-verify-and-finish) in the profile before review. Only the original reviewer can supply that decision. The owner can still revoke permission.
 
 ```sh
 node bin/nomera-shift.mjs task create --id review-seat --title "Review seat" --role reviewer --acceptance "Standing seat, release after use" --project PROJECT_PATH --agent-id COORDINATOR_UUID --agent coordinator

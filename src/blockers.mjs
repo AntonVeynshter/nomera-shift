@@ -1,3 +1,4 @@
+import { projectStalls } from './workers/stalls.mjs';
 import { stopped } from './workers/directive-view.mjs';
 import { addresses } from './workers/addresses.mjs';
 import { canRecordContinuation, roleJoinClaimInput } from './roles.mjs';
@@ -181,5 +182,6 @@ function project(ctx) {
 }
 
 export function readBlockers(...args) {
+  if (args[1]?.stalls === true) return inspect('stalls', ...args, ctx => projectStalls(args[0], ctx));
   return inspect('blockers', ...args, project);
 }

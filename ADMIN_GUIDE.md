@@ -112,6 +112,25 @@ For a durable role catalogue, inspect `policyRevision` in `role list` or `role s
 
 Use `role policy-seed --help` and `role update --help` to check exact inputs. Updates take complete definitions, so include timing overrides you want to keep. Preserve the request ID, revision and any required proof. After a conflict read the catalogue again. See [roles and bootstrap](docs/roles-bootstrap.md) and [owner setup](docs/project-owner-setup.md).
 
+### Shared resources
+
+Use identical names for the same equipment across the project. Separate hosts can have distinct names. Optionally add this top-level profile field. A priority grant belongs to the configured session and carries its public justification. Omit priority for strict arrival order.
+
+```json
+{
+  "resourceQueue": {
+    "names": ["preview:build", "test:stand"],
+    "leaseMs": 3600000,
+    "offerMs": 60000,
+    "priority": [
+      { "session": "11111111-1111-4111-8111-111111111111", "reason": "Scheduled release" }
+    ]
+  }
+}
+```
+
+Names also appear on first use. Task integration uses the existing portable task IDs for resources. The short lease may be 1 ms to one day and the offer 1 ms to one hour. Posted priority reasons remain on the entry. A new priority never displaces a current offer. Keep one version across all writers. Drain and inspect the queue before downgrading. Back up the entire SQLite project because logical task exports omit reservation and request keys.
+
 ## Connect an MCP client
 
 Use a client that supports a local **stdio** server. Supply the executable and arguments as separate values. Configure the client on the machine that can access both paths. The following is one server entry. Adapt the enclosing configuration to the client and replace all example paths.
