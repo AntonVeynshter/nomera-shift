@@ -31,8 +31,17 @@ function attach(p, page, fits) {
 }
 export function readBrief(...args) {
     const { baseBrief } = load('../brief.mjs');
-    const page = baseBrief(...args);
-    return attach(args[0], page, args[4]);
+    const [profile, input, actor, ctx, fits] = args;
+    // The formatter budgets the full holder view first, then detail pointers and optional hints.
+    // Reserve the warning before that choice so it cannot displace the stop or next action.
+    const caller = actor?.sessionUuid?.toLowerCase();
+    const accepts = (value) => {
+        const row = value;
+        return caller && row.scope === 'task' && row.assignment === 'live' && row.holder?.sessionUuid?.toLowerCase() === caller
+            ? fits({ ...value, worktreeStatus: 'SNAPSHOT_SUPERSEDED' }) : fits(value);
+    };
+    const page = baseBrief(profile, input, actor, ctx, accepts);
+    return attach(profile, page, accepts);
 }
 export function inspect(...args) {
     const { baseInspection } = load('../inspection.mjs');

@@ -5,8 +5,8 @@ import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs'
 
 const actions = {
   cleanup: ['scan', 'list', 'close', 'undo'],
-  session: ['arrive', 'leave'],
-  files: ['claim', 'check', 'list', 'release', 'allow', 'submit', 'compare'],
+  session: ['arrive', 'leave', 'note', 'recover'],
+  files: ['claim', 'check', 'list', 'release', 'allow', 'submit', 'compare', 'impact', 'rechecks', 'sources', 'findings', 'credits'],
   resource: ['take', 'release', 'list', 'wait'],
   directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show', 'relay', 'inbox', 'respond', 'status'],
   handoff: ['publish', 'replace', 'withdraw', 'read', 'link', 'inbox', 'outbox', 'show'],
@@ -67,6 +67,10 @@ const input = z.strictObject({
     .optional(),
 })
 const readable = new Set([
+  'recover',
+  'findings',
+  'credits',
+  'rechecks',
   'compare',
   'check',
   'list',
@@ -130,6 +134,7 @@ export async function invoke(
   fits: (v: object) => boolean,
   mcp = false,
   context?: object,
+  origin: 'local' | 'link' = 'local',
 ) {
   try {
     check(bytes(args) <= 65536, 'INPUT_TOO_LARGE')
@@ -137,15 +142,25 @@ export async function invoke(
     const key = group.parse(scope)
     check(actions[key].includes(action) && !(mcp && ['serve', 'watch'].includes(action)), 'UNKNOWN_ACTION')
     check(
-      readable.has(action) || (action === 'recall' && offset > 0) || (!offset && !snapshot),
+      (readable.has(action) && !(key === 'files' && action === 'sources')) || (action === 'recall' && offset > 0) || (!offset && !snapshot),
       'MUTATION_PAGE_REFUSED',
     )
+    if (key === 'session' && action === 'note') {
+      const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext()
+      guard({ actor, encoded })
+      const cmd = (await import('./shortcuts.mjs')).expand(p, actor, encoded ?? '', budget)
+      return invoke(p, actor, cmd.scope, { action: cmd.action, input: cmd.input }, fits, mcp, budget, origin)
+    }
     const data: unknown = encoded ? JSON.parse(encoded) : {}
     guard({ actor, data })
     let result: object
     if (key === 'session') {
       const { sessionAction } = await import('./session.mjs')
       const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext()
+      if(action === 'recover') {
+        const view = (await import('./recovery.mjs')).recover(p,actor,data,budget,fits)
+        return bounded({ok:true,...view},fits,offset,snapshot)
+      }
       return sessionAction(p, actor, action, data, budget, fits)
     }
     if (key === 'cleanup') {
@@ -156,7 +171,12 @@ export async function invoke(
     } else if (key === 'files') {
       const { filesAction } = await import('./files.mjs')
       const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext()
-      result = filesAction(p, actor, action, data, budget, fits)
+      if (['sources','findings','credits'].includes(action)) {
+        result = (await import('./assets.mjs')).assets(p, actor, action, data, budget)
+        if (action === 'sources') return result
+      } else if (action === 'impact' || action === 'rechecks')
+        result = (await import('./impact.mjs')).impact(p, actor, action, data, budget, fits)
+      else result = filesAction(p, actor, action, data, budget, fits, origin)
       if (!readable.has(action)) return result
     } else if (key === 'resource') {
       const { resourceAction, shortResource } = await import('./resource.mjs')
@@ -231,6 +251,7 @@ export const toolsForCaller = () =>
       'Optional ' +
       name +
       ' actions. Supply input as JSON text. No secrets. ' +
+      (name === 'session' ? 'For note supply plain text as in session help. ' : '') +
       ops.filter((x) => x !== 'serve' && x !== 'watch').join(', ') +
       '. Continue JSON fragments with offset and snapshot.',
     annotations: {
@@ -260,13 +281,17 @@ export const help = (scope: string) => ({
     undo: 'Use {batch,request} with the close request as batch. Retry with the identical input.',
   }),
   ...(scope === 'session' && {
-    arrive: 'Use {task,request,nextVisit?} to resume only your own assignment. Keep the returned fence.',
+    recover: 'Use {task} for a read-only checkpoint after expiry. Use {task,detail:true} for all files.',
+    note: 'Plain input: take ID RESOURCE REASON / free ID / edit ID TASK BRANCH PATH... / give ID PROOF RESULT | NEXT / tell ID TEXT / read ID / done ID / blocked ID REASON.',
+    arrive: 'Use {task,request,nextVisit?,worktree?} for your own assignment. Use a project-relative checkout. Keep the fence.',
     leave: 'Use {task,request,fence,result,evidence,next,mode,nextVisit?}. Choose renew or release.',
     timing: 'Use ISO timestamps with a UTC offset. Check the original operation before continuing.',
   }),
   ...(scope === 'files' && {
     claim: 'Use {task,revision,assignment,generation,branch,paths,request}. Check {branch,paths} without writing.',
     release: 'Use the same task fences with claim and a fresh request. Submit also needs version.',
+    sources: 'Use {request,root,lists,baseline?}. Read findings {scan,start?,issue?} and credits {scan}.',
+    impact: 'Use {request,paths} or {request,commit}, optional task or worktree and map. Read rechecks by scan or task.',
     review: 'List {} or {task}. Compare {left,right} local branches. A coordinator can allow with conflict and reason.',
   }),
   ...(scope === 'resource' && {

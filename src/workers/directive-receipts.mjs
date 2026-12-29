@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { authorizeTaskOperation } from '../task-operations.mjs';
 import { createExecutionContext } from '../execution-context.mjs';
-import { check, guard, id, label } from './core.mjs';
+import { check, guard, id, label, sha } from './core.mjs';
 import { coordinate, once } from './coordination.mjs';
+import { visibility } from './evidence-path.mjs';
 import { scope } from './directives.mjs';
 import { editions, heads, journal } from './directive-view.mjs';
 import { addresses, capture, holders } from './audience.mjs';
@@ -168,7 +169,12 @@ export function ordinary(p, caller, body, fits) {
     const actor = live(p, caller);
     const session = actor.sessionUuid;
     const ctx = createExecutionContext();
+    const taskView = body;
+    const task = taskView.scope === 'task' ? taskView : taskView.task;
+    let recheck;
     const plan = coordinate(p, false, ctx, (db, now, tick) => {
+        if (task?.id)
+            recheck = get(db, 'shift.recheck.' + sha(task.id));
         const current = messages(db, now, tick);
         if (!current.length)
             return { body, delivered: [] };
@@ -211,6 +217,14 @@ export function ordinary(p, caller, body, fits) {
             coordinate(p, true, ctx, (db, now) => remember(db, now, actor, plan.delivered));
         }
         catch { /* Optional receipt contention must not hide a presented warning. */ }
+    }
+    if (recheck && recheck.revision === task?.revision) {
+        const full = { ...plan.body, needsRecheck: recheck };
+        if (recheck.path && visibility(p, ctx, false)(recheck.path) && fits(full))
+            return full;
+        const short = { ...plan.body, needsRecheck: { scan: recheck.scan } };
+        if (fits(short))
+            return short;
     }
     return plan.body;
 }

@@ -4,6 +4,7 @@
  * Candidate eligibility and every conditional claim remain the store's job.
  */
 import { dependencyIds } from './dependency-ids.mjs';
+import { recentFirst } from './workers/freshness.mjs';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isResourceId } from './platform-primitives.mjs';
@@ -401,7 +402,7 @@ function allowedSet(allowedRoleIds) {
 }
 
 /** Candidates must already have passed the store's dependency/resource checks. */
-export function rankRoleCandidates(candidates, registry, { allowedRoleIds } = {}) {
+export function rankRoleCandidates(candidates, registry, { allowedRoleIds, now } = {}) {
   if (!Array.isArray(candidates)) invalid('candidates must be an array.', 'candidates', 'INVALID_ROLE_INPUT');
   const roles = new Map(validateRoleRegistry(registry).map(role => [role.id, role]));
   const allowed = allowedSet(allowedRoleIds), seen = new Set(), ranked = [];
@@ -417,7 +418,7 @@ export function rankRoleCandidates(candidates, registry, { allowedRoleIds } = {}
     seen.add(task.id);
     ranked.push({ roleId: role.id, role, task });
   }
-  return ranked.sort((a, b) => roleRank(a.role) - roleRank(b.role)
+  return ranked.sort((a, b) => recentFirst(now, a.task, b.task) || roleRank(a.role) - roleRank(b.role)
     || compareTasks(a.task, b.task) || compareText(a.roleId, b.roleId));
 }
 
@@ -483,7 +484,7 @@ export function recommendRoleTask(tasks, registry, {
       || (assignment.state === 'live' && assignment.sessionUuid === actorId));
   });
   const rows = new Map(summarizeRoles(seatRecords, roles, { now: at, actor }).map(row => [row.id, row]));
-  for (const candidate of rankRoleCandidates(candidates, roles, { allowedRoleIds })) {
+  for (const candidate of rankRoleCandidates(candidates, roles, { allowedRoleIds, now: at })) {
     if (continuation && candidate.role.criticality !== 'critical') continue;
     const expired = assignmentState(candidate.task, at).state === 'expired';
     const row = rows.get(candidate.roleId);

@@ -1,7 +1,8 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
@@ -9,6 +10,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { answer } from '../../src/workers/link-host.mjs'
 import { linkCLI, linkServer, sshArgs } from '../../src/workers/project-link.mjs'
 import { line } from '../../src/workers/link-protocol.mjs'
+import { createCallerBoundServer } from '../../src/mcp-server.mjs'
 import { runCLI } from '../../src/cli.mjs'
 import { actor } from './fixture.mts'
 import { example } from './address-fixture.mts'
@@ -39,10 +41,12 @@ async function sample(t: TestContext) {
   const client = new Client({ name: 'client', version: '1' }, { capabilities: {} })
   t.after(async () => { await client.close(); await running.close() })
   await client.connect(wire)
+  const pkg=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')) as {version:string}
+  assert.equal(client.getServerVersion()?.version,pkg.version)
   assert.deepEqual((await client.listTools()).tools.map(x => x.name), ['shift_link'])
   async function ask(cli: boolean, action: string, input: object = {}) {
     let result: Reply
-    if (cli) result = await linkCLI([name, grant.project, action, '--input', JSON.stringify(input)], send)
+    if (cli) result = await linkCLI([name, grant.project, action, '--input', action === 'note' ? String((input as {line:string}).line) : JSON.stringify(input)], send)
     else {
       const response = await client.callTool({ name: 'shift_link', arguments: { action, input } })
       const content = response.content as { text: string }[]
@@ -56,6 +60,24 @@ async function sample(t: TestContext) {
   return { ...f, ask, permit, file, grant, clientDir, fault: (value: string) => { fault = value } }
 }
 
+test('product-version agrees across local and linked initialization, CLI and both lock entries', async t => {
+  const f = await sample(t) // Checks linked initialization against the root manifest.
+  const read = (file:string):unknown => JSON.parse(readFileSync(new URL('../../'+file,import.meta.url),'utf8'))
+  const pkg = read('package.json') as {version:string}
+  const lock = read('package-lock.json') as {version:string;packages:{'':{version:string}}}
+  assert.equal(lock.version,pkg.version)
+  assert.equal(lock.packages[''].version,pkg.version)
+  assert.equal((await f.cli(['--version'])).version,pkg.version)
+  const [wire,transport]=InMemoryTransport.createLinkedPair()
+  const binding={projectPath:f.root,actor:f.owner,env:{}}
+  const server=createCallerBoundServer(binding)
+  const running=await serveStdio(()=>server,{transport})
+  const client=new Client({name:'client',version:'1'},{capabilities:{}})
+  t.after(async()=>{ await client.close(); await running.close() })
+  await client.connect(wire)
+  assert.equal(client.getServerVersion()?.version,pkg.version)
+})
+
 function denied(out: Reply, code: string) {
   assert.equal(out.ok, false, line(out))
   assert.equal((out.error as {code: string}).code, code, line(out))
@@ -66,6 +88,67 @@ const report = (fence: unknown, mode = 'renew') => ({ task: 'one', fence, mode, 
 
 for (const cli of [true, false]) {
   const entry = cli ? 'CLI' : 'MCP'
+  test(entry + ' linked declarations reserve files without selecting a host checkout', async t => {
+    const f = await sample(t)
+    t.mock.method(Date, 'now', () => f.advance(0))
+    f.permit({ notes: true })
+    for (const dir of ['red','blue']) {
+      const cwd = join(f.root,'copies',dir)
+      mkdirSync(cwd,{recursive:true})
+      const git = (...args:string[]) => execFileSync('git',['-c','user.name=Tester',
+        '-c','user.email=test@example.invalid',...args],{cwd,stdio:'pipe'})
+      git('init','-q')
+      writeFileSync(join(cwd,'same.txt'),dir)
+      git('add','same.txt')
+      git('commit','-qm',dir)
+      writeFileSync(join(cwd,'local.txt'),'pending')
+    }
+    const claim = await f.ask(cli,'claim',take())
+    assert.equal(claim.state,'claimed')
+    const visit = () => ({task:'one',request:randomUUID()})
+    denied(await f.ask(cli,'arrive',{...visit(),worktree:'copies/red'}),'LINK_INVALID_REQUEST')
+    const edit = () => f.ask(cli,'note',{line:'edit xy one draft copies/red/same.txt'})
+    const first = await edit()
+    assert.ok(first.claim)
+    assert.equal(first.worktreeStatus,'WORKTREE_REQUIRED')
+    assert.deepEqual(await edit(),{...first,replayed:true})
+    assert.equal((await f.ask(cli,'arrive',visit())).worktreeStatus,'WORKTREE_REQUIRED')
+    assert.equal((await f.ask(cli,'report',report(claim.fence))).worktreeStatus,'WORKTREE_REQUIRED')
+    f.permit({enabled:false})
+    const local = await f.call('session','arrive',visit(),f.agent)
+    assert.equal(local.worktreeStatus,'WORKTREE_REQUIRED')
+    const scan = await f.call('files','impact',{...visit(),paths:['same.txt']})
+    assert.equal(scan.error.code,'WORKTREE_REQUIRED')
+    f.advance(7200000)
+    const result = await f.call('session','recover',{task:'one'})
+    assert.equal(result.snapshot,'unknown')
+    assert.equal(result.snapshotReason,'WORKTREE_REQUIRED')
+    assert.equal(result.files,undefined)
+  })
+  test(entry + ' short notes require explicit work access and replay the same ticket', async t => {
+    const f = await sample(t)
+    const note = (line: string) => f.ask(cli, 'note', { line })
+    f.permit()
+    denied(await note('take t1 studio render'), 'LINK_NOTES_DISABLED')
+    f.permit({ access: 'read', notes: true })
+    denied(await note('take t1 studio render'), 'LINK_NOTES_DISABLED')
+    f.permit({ notes: true })
+    f.fault('lost')
+    denied(await note('take t1 studio render'), 'LINK_UNAVAILABLE')
+    f.fault('')
+    const saved = await note('take t1 studio render')
+    assert.equal(saved.replayed, true, JSON.stringify(saved))
+    assert.equal(saved.state, 'owned')
+    assert.equal((await note('free t1')).released, true)
+    assert.equal((await f.ask(cli,'claim',take())).state,'claimed')
+    assert.ok((await note('edit e1 one draft art/logo.svg')).claim)
+    assert.equal((await note('give e1 report.log Exported logo | Review colors')).state, 'released')
+    assert.equal((await note('tell m1 Keep the blue cover')).ok, true)
+    assert.match(JSON.stringify(await note('read m1')), /blue cover/)
+    assert.equal((await note('done m1')).ok, true)
+    f.permit({ enabled: false })
+    denied(await note('take t2 studio render'), 'LINK_DISABLED')
+  })
   test(entry + ' link keeps one host, pins the actor and rechecks every grant', async t => {
     const f = await sample(t)
     const claim = take()
@@ -154,6 +237,7 @@ for (const cli of [true, false]) {
     assert.equal(saved.replayed, true, line(saved))
     denied(await ask('claim', { ...claim, revision: 2 }), 'REQUEST_ID_CONFLICT')
     const visit = { ...task, request: randomUUID() }
+    denied(await ask('arrive',{...visit,worktree:'copies/primary'}),'LINK_INVALID_REQUEST')
     assert.deepEqual((await ask('arrive', visit)).fence, saved.fence)
     assert.equal((await ask('arrive', visit)).replayed, true)
     const update = report(saved.fence)
@@ -197,3 +281,65 @@ test('A missing local project directs the caller to the owner without initializa
   assert.ok(sshArgs('work').includes('StrictHostKeyChecking=yes'))
   assert.deepEqual(sshArgs('work').slice(-2), ['work', 'shift-link-v1'])
 })
+
+for(const cli of [true,false]){
+  test((cli?'CLI':'MCP')+' requires local confirmation for a legacy inferred checkout after upgrade',async t=>{
+    const f=await sample(t)
+    t.mock.method(Date,'now',()=>f.advance(0))
+    f.config.fileClaims={nonMergeable:['**/*.layout']}
+    f.update()
+    f.permit({notes:true})
+    const task='one'
+    const peer=await f.mcp(),holder=await f.mcp(f.agent)
+    const local=(scope:string,action:string,data:object,asHolder=false)=>{
+      const input=JSON.stringify(data)
+      return cli?f.cli([scope,action,'--input',input],asHolder?f.agent:f.owner)
+        :(asHolder?holder:peer)('shift_'+scope,{action,input})
+    }
+    for(const copy of ['red','blue']){
+      const cwd=join(f.root,copy)
+      mkdirSync(cwd)
+      const git=(...args:string[])=>execFileSync('git',['-c','user.name=Tester',
+        '-c','user.email=test@example.invalid',...args],{cwd,stdio:'pipe'})
+      git('init','-q')
+      writeFileSync(join(cwd,'page.layout'),copy)
+      git('add','page.layout')
+      git('commit','-qm',copy)
+    }
+    assert.equal((await f.ask(cli,'claim',take())).state,'claimed')
+    assert.ok((await f.ask(cli,'note',{line:'edit z7 one layout red/page.layout'})).claim)
+    // Recreate the two metadata values written by the old host before any local selection.
+    const { DatabaseSync }=await import('node:sqlite')
+    const { sha }=await import('../../src/workers/core.mjs')
+    const db=new DatabaseSync(f.p.dbPath)
+    try {
+      const fence=f.fence(task,f.agent)
+      const pin={path:'red',assignment:fence.assignmentId,generation:fence.assignmentGeneration,explicit:false}
+      const legacy=db.prepare("UPDATE meta SET value=json_remove(value,'$.localPaths') WHERE key=?")
+      assert.equal(legacy.run('shift.file.'+task).changes,1)
+      db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)').run('shift.checkout.'+sha(task),JSON.stringify(pin))
+    } finally { db.close() }
+    for(const copy of ['red','blue'])writeFileSync(join(f.root,copy,'after.txt'),copy)
+    const visit={task,request:randomUUID()}
+    const impact=()=>local('files','impact',{task,request:randomUUID(),paths:['page.layout']})
+    const first=await f.ask(cli,'arrive',visit)
+    assert.equal(first.worktreeStatus,'WORKTREE_REQUIRED')
+    assert.deepEqual(await f.ask(cli,'arrive',visit),{...first,replayed:true})
+    assert.equal((await impact()).error.code,'WORKTREE_REQUIRED')
+    const observed=new DatabaseSync(f.p.dbPath,{readOnly:true})
+    try {
+      assert.equal(observed.prepare('SELECT value FROM meta WHERE key=?').get('shift.worktree.'+sha(task)),undefined)
+    } finally { observed.close() }
+    const clash=cli?await f.cli(['session','note','--input','edit clash build second red/page.layout'])
+      :await peer('shift_session',{action:'note',input:'edit clash build second red/page.layout'})
+    assert.equal(clash.error.code,'FILE_BUSY')
+    assert.equal((await local('session','arrive',{...visit,request:randomUUID(),worktree:'blue'},true)).ok,true)
+    assert.equal((await impact()).worktree,'blue')
+    assert.equal((await f.ask(cli,'arrive',visit)).worktreeStatus,'WORKTREE_REQUIRED')
+    assert.equal((await f.ask(cli,'arrive',{task,request:randomUUID()})).worktreeStatus,undefined)
+    f.advance(7200000)
+    const result=await local('session','recover',{task})
+    assert.equal(result.worktree,join(f.root,'blue'))
+    assert.deepEqual(result.files.map((item:{path:string})=>item.path),['after.txt'])
+  })
+}

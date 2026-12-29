@@ -1,4 +1,5 @@
 import { assignmentStatus } from './workers/assignment-view.mjs';
+import { recentFirst } from './workers/freshness.mjs';
 import { compact, overview, taskNotice } from './workers/directive-view.mjs';
 import { addresses, notice } from './workers/addresses.mjs';
 import { createRequire } from 'node:module';
@@ -383,6 +384,7 @@ function listBrief(store, view, input, scope, actor, fits, excluded, context, wr
   const rank = task => roleRank(view.roles.get(task.role));
   // A settled run must never push a pending run off the first page.
   tasks.sort((a, b) => Number(Boolean(pending(b))) - Number(Boolean(pending(a)))
+    || recentFirst(view.now, a, b)
     || Number(Boolean(b.run)) - Number(Boolean(a.run))
     || rank(a) - rank(b) || a.priority - b.priority || Number(!!a.blocker) - Number(!!b.blocker)
     || Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)));

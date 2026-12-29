@@ -19,6 +19,8 @@ export type Claim = {
   task: string
   branch: string
   paths: string[]
+  // Older records lack provenance. Keep their locks, but require a local choice before inference.
+  localPaths?: string[]
   holder: Actor
   since: string
   assignment: string

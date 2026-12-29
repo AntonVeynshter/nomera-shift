@@ -68,7 +68,9 @@ function fixture(t) {
   const make = (name, sourceOnly) => {
     const projectRoot = path.join(root, name), privateRoot = path.join(projectRoot, '.nomera-shift');
     fs.mkdirSync(privateRoot, { recursive: true }); fs.mkdirSync(path.join(projectRoot, 'src'));
-    const projectId = sourceOnly ? PROJECT + '-source' : PROJECT;
+    // Keep enough legal project metadata to narrow a full ASCII page
+    // under both server identities, including short release versions.
+    const projectId = sourceOnly ? (PROJECT + '-source').padEnd(64, 'x') : PROJECT;
     const profile = sourceOnly
       ? { schemaVersion: 1, kind: 'source-only', projectId, sourceRead: { roots: ['src'] } }
       : { schemaVersion: 1, projectId,
@@ -484,7 +486,13 @@ for (const era of ['legacy', 'modern']) {
     await refuseId('encoded-id-513-boundary', { path: 'src/ascii.txt' }, legalId + 'x');
     assert.ok(bytes(modernFrame(textResult(nativePage), legalId)) > 2048,
       'The legal 512-byte ID must exercise actual-frame narrowing of this acquired ASCII page.');
+    const fitId = 'a'.repeat(2048 - bytes(modernFrame(textResult(nativePage), '')));
+    assert.ok(encodedIdBytes(fitId) < 512);
+    assert.equal(bytes(modernFrame(textResult(nativePage), fitId)), 2048);
+    const exact = await read('exact-ascii-page', { path: 'src/ascii.txt' }, fitId);
+    assert.deepEqual(assertPage(exact, ascii, f.source.projectId, 0), nativePage);
     const firstResult = await read('legal-512-ascii-page', { path: 'src/ascii.txt' }, legalId);
+    assert.equal(bytes(modernFrame(firstResult.neutral, legalId)), 2048);
     const first = assertPage(firstResult, ascii, f.source.projectId, 0, nativePage.snapshot);
     assert.ok(first.chunk.length >= 400 && first.chunk.length < nativePage.chunk.length);
     assert.equal(fits(prefix(nativePage, nativePage.chunk.slice(0, first.chunk.length + 1)), legalId), false,

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { check } from './core.mjs';
-export function relativePath(root, value, pattern = true) {
+export function displayPath(root, value, pattern = true) {
     let s = value.replaceAll('\\', '/');
     if (path.isAbsolute(s))
         s = path.relative(root, s).replaceAll('\\', '/');
@@ -8,7 +8,10 @@ export function relativePath(root, value, pattern = true) {
     const parts = s.split('/').filter(p => p !== '.' && p !== '');
     check(parts.length && parts.length <= 96 && s.length <= 1024 && !/[\p{Cc}\ud800-\udfff]/u.test(s), 'INVALID_PATH');
     check(parts.every(p => !p.includes(':') && (!pattern || p === '**' || !p.includes('**'))), 'INVALID_PATH');
-    return parts.join('/').normalize('NFC').toLowerCase();
+    return parts.join('/');
+}
+export function relativePath(root, value, pattern = true) {
+    return displayPath(root, value, pattern).normalize('NFC').toLowerCase();
 }
 // Explore the product of two or three small glob automata. A wildcard
 // can stop here or consume one symbol and stay put. Reject empty witnesses.

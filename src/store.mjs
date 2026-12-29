@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { observeNext } from './workers/pickup.mjs';
+import { inactive, recentFirst } from './workers/freshness.mjs';
 import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
 import { withQueue } from './workers/queue-state.mjs';
 import { liveBasis, assertSeparate, consumeGrant, authorizedGrant } from './workers/review-authority.mjs';
@@ -1056,12 +1057,12 @@ function createStore(options = {}, snapshotOnly = false) {
       && task.id !== filters.skip;
   }
 
-  function orderedCandidates(filters = {}) {
+  function orderedCandidates(filters, at) {
     ensurePolicyView();
     return [...activeView.tasks.values()].map(entry => entry.task)
       .filter(task => ['open', 'in_progress', 'waiting', 'blocked'].includes(task.state)
         && matchesCandidateFilters(task, filters))
-      .sort((a, b) => roleRank(effectiveRoleRanking(a.role)) - roleRank(effectiveRoleRanking(b.role))
+      .sort((a, b) => recentFirst(at, a, b) || roleRank(effectiveRoleRanking(a.role)) - roleRank(effectiveRoleRanking(b.role))
         || a.priority - b.priority || Date.parse(a.createdAt) - Date.parse(b.createdAt)
         || Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)));
   }
@@ -1070,7 +1071,7 @@ function createStore(options = {}, snapshotOnly = false) {
     return activeView.directives ??= sqliteCall('directives', { at: t });
   }
 
-  function nextTaskInView(filters, t, tasks = orderedCandidates(filters), claimInput = {}) {
+  function nextTaskInView(filters, t, tasks = orderedCandidates(filters, t), claimInput = {}) {
     const candidateActor = filters.actor ? actorOf(filters.actor) : null;
     for (const value of tasks) {
       let task = readTask(value.id, false);
@@ -1123,7 +1124,7 @@ function createStore(options = {}, snapshotOnly = false) {
       fail('INVALID_INPUT', 'policy.focusTaskIds must contain valid task IDs.');
     }
     const scope = focus === undefined ? null : new Set(focus);
-    const ordered = orderedCandidates();
+    const ordered = orderedCandidates({}, t);
     const roles = new Set(), own = [], queue = [], skipped = {};
     let hasAssignment = false;
     let firstSkipped;
@@ -1188,6 +1189,10 @@ function createStore(options = {}, snapshotOnly = false) {
         omit(task, 'expiredOutsideFocus');
         continue;
       }
+      if (!explicit && inactive(task, t)) {
+        omit(task, 'inactive');
+        continue;
+      }
       tiers[(same(task) ? 0 : 2) + Number(expired)].push(task);
     }
     for (const tier of tiers) {
@@ -1219,7 +1224,7 @@ function createStore(options = {}, snapshotOnly = false) {
       const candidateRoleIds = filters.useEffectiveRoleIds === true && rolePolicy.header !== null
         ? rolePolicy.roles.map(role => role.id)
         : discoverConfiguredRoles ? [...roleCapacities.keys()] : roleIds;
-      const ordered = orderedCandidates();
+      const ordered = orderedCandidates({}, t);
       const candidateActor = filters.actor ? actorOf(filters.actor) : null;
       const actorId = candidateActor?.sessionUuid ?? null;
       // Coverage needs all roles. Own assignments may be offered as continuation
@@ -2090,7 +2095,7 @@ function createStore(options = {}, snapshotOnly = false) {
         const items = ordersAt(t);
         if (items.length) {
           const info = result.task ? taskNotice(items, filters.actor, result.task)
-            : overview(items, filters.actor, orderedCandidates(filters), filters);
+            : overview(items, filters.actor, orderedCandidates(filters, t), filters);
           if (info) result.directives = info;
         }
         if (filters.personal && result.selection) {

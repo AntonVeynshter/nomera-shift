@@ -649,13 +649,17 @@ function assertError(observation, code) {
   assert.equal(observation.frame.result.isError, true);
   assert.deepEqual(observation.payload, { ok: false, error: { code, message: FIXED[code] } });
 }
+const encodedIdBytes = id => Buffer.byteLength(JSON.stringify(id));
+function historyId(era, label, count) {
+  return 'history-frame-' + era + '-' + label + ':' + '"\\\u{1f600}'.repeat(count);
+}
 function escapedIds(value, era, label) {
   const success = textResult(value), refusal = textResult({ ok: false, error: {
     code: 'MCP_OUTPUT_TOO_LARGE', message: FIXED.MCP_OUTPUT_TOO_LARGE,
   } }, true);
   let fitting, refusing;
   for (let count = 1; count <= 512; count++) {
-    const id = 'history-frame-' + era + '-' + label + ':' + '"\\\u{1f600}'.repeat(count);
+    const id = historyId(era, label, count);
     if (bytes(modernFrame(success, id)) <= 2048) fitting = id;
     else if (bytes(modernFrame(refusal, id)) <= 2048) { refusing = id; break; }
   }
@@ -664,7 +668,19 @@ function escapedIds(value, era, label) {
   assert.ok(bytes(modernFrame(success, fitting)) <= 2048);
   assert.ok(bytes(modernFrame(success, refusing)) > 2048);
   assert.ok(bytes(modernFrame(refusal, refusing)) <= 2048);
-  return { fitting, refusing };
+  // Independently compute the exact ID capacity including the negotiated
+  // server name, version and newline. Escaped probes advance eight bytes.
+  const base = historyId(era, label, 0);
+  const step = encodedIdBytes(historyId(era, label, 1)) - encodedIdBytes(base);
+  assert.equal(step, 8);
+  const remaining = 2048 - bytes(modernFrame(success, base));
+  const size = encodedIdBytes(base) + Math.floor(remaining / step) * step;
+  assert.equal(encodedIdBytes(fitting), size);
+  assert.equal(encodedIdBytes(refusing), size + step);
+  const exact = fitting + 'x'.repeat(remaining % step);
+  assert.equal(bytes(modernFrame(success, exact)), 2048);
+  assert.equal(bytes(modernFrame(success, exact + 'x')), 2049);
+  return { fitting, refusing, exact };
 }
 function assertPrefix(observation, rawEvents, options) {
   const filtered = rawEvents.filter(item => item.seq > options.afterSeq &&
@@ -887,25 +903,34 @@ for (const era of ['legacy', 'modern']) {
     await withEvents(f, [oversized], async () =>
       assertError(await query(session, { afterSeq: 1 }), 'MCP_OUTPUT_TOO_LARGE'));
     await withEvents(f, [firstWide], async () => {
-      // Sequence1 is retained unrelated history; the wide row is the first
-      // matching item after1. The original291/299 encoded IDs stay unchanged.
+      // Sequence 1 is unrelated. Keep both historical IDs and exercise
+      // the actual fitting and first refusing sizes with the current identity.
       const value = expectedPage({ afterSeq: 1, items: [row(firstWide)] });
       const ids = escapedIds(value, era, 'row');
       const original = escapedIds(expectedPage({ items: [row(firstWide)] }), era, 'row');
       assert.deepEqual(ids, original);
-      assert.equal(Buffer.byteLength(JSON.stringify(ids.fitting)), 291);
-      assert.equal(Buffer.byteLength(JSON.stringify(ids.refusing)), 299);
+      for (const [count, size] of [[33, 291], [34, 299]]) {
+        const id = historyId(era, 'row', count);
+        assert.equal(encodedIdBytes(id), size);
+        const observed = await query(session, { afterSeq: 1 }, 1, id);
+        if (bytes(modernFrame(textResult(value), id)) <= 2048) assertSuccess(observed, value);
+        else assertError(observed, 'MCP_OUTPUT_TOO_LARGE');
+      }
+      assert.ok(encodedIdBytes(ids.refusing) <= 512);
+      assertSuccess(await query(session, { afterSeq: 1 }, 1, ids.exact), value);
+      assertError(await query(session, { afterSeq: 1 }, 1, ids.exact + 'x'), 'MCP_OUTPUT_TOO_LARGE');
+      t.diagnostic('History encoded ID bytes (escaped fit, refusal, exact): ' +
+        [ids.fitting, ids.refusing, ids.exact].map(encodedIdBytes).join(', '));
       assertSuccess(await query(session, { afterSeq: 1 }, 1, ids.fitting), value);
       assertError(await query(session, { afterSeq: 1 }, 1, ids.refusing), 'MCP_OUTPUT_TOO_LARGE');
     });
     await withEvents(f, [], async () => {
       const value = expectedPage({ afterSeq: 37 }), ids = escapedIds(value, era, 'empty');
-      // Both original-name strings (1677/1685 bytes) and the identity-preimage
-      // pair (1685/1693) are inadmissible under the existing encoded512 cap.
-      const oldNameId = 'history-frame-' + era + '-empty:' + '"\\\u{1f600}'.repeat(206);
-      assert.equal(Buffer.byteLength(JSON.stringify(oldNameId)), 1677);
-      for (const [id, encoded] of [[oldNameId, 1677], [ids.fitting, 1685], [ids.refusing, 1693]]) {
-        assert.equal(Buffer.byteLength(JSON.stringify(id)), encoded);
+      // Both historical pairs and today's empty-page pair exceed the ID cap.
+      const historical = [206, 207, 208].map(count => historyId(era, 'empty', count));
+      assert.deepEqual(historical.map(encodedIdBytes), [1677, 1685, 1693]);
+      for (const id of new Set([...historical, ids.fitting, ids.refusing])) {
+        assert.ok(encodedIdBytes(id) > 512);
         await withoutProjectReads(f, async () =>
           assert.equal((await query(session, { afterSeq: 37 }, 0, id, -32600)).protocolError, true));
       }

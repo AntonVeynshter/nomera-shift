@@ -4,6 +4,7 @@ import { authorizeTaskOperation } from '../task-operations.mjs';
 import { assignmentExpiryMs, leaseFacts } from '../roles.mjs';
 import { check, digest, integer, taskKey } from './core.mjs';
 import { coordinate, once, stringKey } from './coordination.mjs';
+import { receiptObservation } from './recovery.mjs';
 import { claims, dropClaim, fileClock, readClaim, saveClaim, seat } from './file-state.mjs';
 import { editions, heads, stopped } from './directive-view.mjs';
 import { branchName, compare } from './branch-compare.mjs';
@@ -13,7 +14,7 @@ const shape = { branch: stringKey.transform(branchName), paths };
 const preview = z.strictObject(shape);
 const fence = { request: stringKey, task: taskKey, revision: integer(Number.MAX_SAFE_INTEGER, 1),
     assignment: stringKey, generation: integer(Number.MAX_SAFE_INTEGER) };
-const create = z.strictObject({ ...fence, ...shape });
+const create = z.strictObject({ ...fence, ...shape, renewal: integer(Number.MAX_SAFE_INTEGER).optional() });
 const allow = create.extend({ reason: stringKey, conflict: z.string().regex(/^[a-f0-9]{64}$/) });
 const release = z.strictObject({ ...fence, claim: z.uuid() });
 const submit = release.extend({ version: stringKey });
@@ -73,8 +74,8 @@ function inspectBranches(p, data, context) {
 function compact(value, fits) {
     if (fits(value))
         return value;
-    const { ok, error, claim, request, task, conflict, count, first, replayed, submitted, released } = value;
-    const head = { ok, error, claim, request, task, conflict, count, replayed, submitted, released, more: 'files list' };
+    const { ok, error, claim, request, task, conflict, count, first, replayed, submitted, released, worktreeStatus } = value;
+    const head = { ok, error, claim, request, task, conflict, count, replayed, submitted, released, worktreeStatus, more: 'files list' };
     if (first && typeof first === 'object' && 'holder' in first) {
         const { holder, kind, branch, since, task: other } = first;
         const short = { ...head, first: { holder, kind, task: other, branch, since } };
@@ -83,17 +84,18 @@ function compact(value, fits) {
         const id = { ...head, first: { holder: holder.sessionUuid, kind } };
         if (fits(id))
             return id;
-        return { ok, error, claim, count, replayed, conflict, holder: holder.sessionUuid, more: 'files list' };
+        return { ok, error, claim, count, replayed, conflict, worktreeStatus, holder: holder.sessionUuid, more: 'files list' };
     }
     return head;
 }
-export function filesAction(p, actor, action, data, context, fits) {
+export function filesAction(p, actor, action, data, context, fits, origin = 'local') {
     if (action === 'compare')
         return inspectBranches(p, data, context);
     if (action === 'list') {
         const query = listing.parse(data);
         return coordinate(p, false, context, (db, now, tick) => {
-            const all = claims(db, now, tick).filter(c => !query.task || c.task === query.task);
+            const all = claims(db, now, tick).filter(c => !query.task || c.task === query.task)
+                .map(({ localPaths: _local, ...claim }) => claim);
             return { claims: all.filter(c => c.kind !== 'orphan'), orphans: all.filter(c => c.kind === 'orphan') };
         });
     }
@@ -117,6 +119,8 @@ export function filesAction(p, actor, action, data, context, fits) {
         const assignment = task.assignment;
         check(assignment?.id === input.assignment && task.assignmentGeneration === input.generation &&
             assignment.generation === input.generation, 'STALE_ASSIGNMENT');
+        if (input.op === 'claim' && input.renewal !== undefined)
+            check(assignment.renewalNumber === input.renewal, 'RENEWAL_CONFLICT');
         const granting = input.op === 'allow';
         const holder = assignment.holder;
         check(granting ? authorizeTaskOperation(p, { action: 'reassign', actor, task }) :
@@ -151,7 +155,11 @@ export function filesAction(p, actor, action, data, context, fits) {
             check(conflict === input.conflict, 'STALE_CONFLICT');
         else if (conflict && conflict !== record?.exception?.conflict)
             return { ok: false, error: { code: 'FILE_BUSY' }, ...details };
+        // The conflict set is shared. Only declarations made locally can select a host checkout.
+        const previous = record?.localPaths ?? [];
+        const localPaths = origin === 'link' ? previous : normalize([...previous, ...input.paths]);
         const claim = {
+            localPaths,
             task: task.id, kind: 'active', holder, claim: randomUUID(), branch: input.branch, paths: files,
             assignment: input.assignment, generation: input.generation, since: record?.since ?? new Date(now).toISOString(),
             exception: granting ? { by: actor, reason: input.reason, conflict: input.conflict } : conflict ? record?.exception : undefined,
@@ -159,5 +167,7 @@ export function filesAction(p, actor, action, data, context, fits) {
         saveClaim(db, claim);
         return { ...details, claim: claim.claim, ...(claim.exception && { exception: claim.exception }) };
     }));
-    return compact({ ok: true, ...result }, fits);
+    const reply = { ok: true, ...result };
+    const observe = (action === 'claim' || action === 'submit') && reply.ok && 'task' in reply;
+    return compact(observe ? receiptObservation(p, actor, reply, input.task, context) : reply, fits);
 }

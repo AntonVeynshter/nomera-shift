@@ -564,7 +564,7 @@ function taskListOutput(inventory, cleanupFailed, compact) {
 
 function help() {
   return {
-    ok: true, version: VERSION, status: 'PILOT_CANDIDATE',
+    ok: true, version: VERSION, status: 'RELEASE_CANDIDATE',
     usage: ['nomera-shift doctor', 'nomera-shift init [--id ID] [--source-only|--team standard]',
       'nomera-shift source read PATH [--line N | --offset N --snapshot H] [--sha256 H]',
       'nomera-shift source list DIR [--count-before UTC [--count-extensions EXTS]] | find PATH --literal TEXT | paths DIR --literal TEXT',
@@ -888,7 +888,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
   try {
     parsed = parseArgs(args);
     const { flags, positional } = parsed;
-    if (flags.version) return finishOutput({ ok: true, version: VERSION, status: 'PILOT_CANDIDATE' });
+    if (flags.version) return finishOutput({ ok: true, version: VERSION, status: 'RELEASE_CANDIDATE' });
     const delegated = ['game', 'usage', 'agents'].includes(positional[0]);
     const helpOnly = flags.help || positional.length === 0 || positional[0] === 'help' ||
       (delegated && (positional[1] === undefined || positional[1] === 'help' ||

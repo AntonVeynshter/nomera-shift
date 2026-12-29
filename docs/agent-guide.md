@@ -2,6 +2,10 @@
 
 This guide describes the current task CLI. It does not claim that a real process handoff, a fresh model CLI handoff, or deployment has succeeded. The local process runner is included; its platform and model-client qualification are recorded separately.
 
+For a short working example see [coordination notes](quick-notes.md).
+After edits, [choose rechecks](change-impact.md) and [check source records](asset-sources.md).
+If a holder disappears, [inspect the last worktree](worktree-recovery.md) before resuming.
+
 ## 1. Select the project and identity
 
 Read the [README](../README.md) and the local instructions intentionally published by the selected project for agents. Use its existing profile and SQLite authority through supported commands; opening raw `.nomera-shift/profile.json` is not required for this entry sequence. Follow the owner's identity, language and approval rules from those instructions; one project's rules do not become universal Shift policy.
@@ -754,6 +758,13 @@ Read any `repeat` on a renewal, edit or continuation. Inspect the cited evidence
 Use `blockers --stalls --me` or the blockers tool with `{"stalls":true,"me":true}`. Keep the same selector when paging. A long wait or missing history does not prove a lack of work. See [the owner's guide](stalls.md) for gates and thresholds.
 
 ### Review old tasks
+
+A normal personal `task next` reports inactive work in `selection.skipped.inactive`.
+Seven days since the last update on unassigned work or seven days since assignment expiry
+moves the card out of automatic personal suggestions. A live assignment or unfinished operation
+retains its handling. Project briefs and role recommendations prefer recent work without removing history.
+Use `brief --task ID` for direct access or a role, resource or configured focus to review older candidates.
+Selecting a card, inspecting it and cancelling it remain separate operations.
 
 A scan suggests work to retire without changing a task. Use your existing
 project and session flags. The example uses the same CLI wrapper as the

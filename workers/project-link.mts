@@ -1,3 +1,4 @@
+import { VERSION } from '../version.mjs'
 import { spawnSync } from 'node:child_process'
 import { z } from 'zod'
 import { alias, call, command, decode, fail, fits, line, maxInput, operation, project, uncertain,
@@ -36,6 +37,7 @@ export function connect(name: string, expected: string, send: Exchange = exchang
 
 const help = {
   ok: true, usage: 'link ALIAS PROJECT ACTION [--input JSON] or link ALIAS PROJECT mcp',
+  note: 'With an explicit notes grant use note --input "take r1 studio export" or {line} in MCP.',
   setup: 'Ask the owner for a verified SSH alias and project ID. No local project is needed.',
   brief: 'Use {}, {me:true} or {task}. Read the task revision and generation before claiming.',
   directives: 'Use {task?} or {id}. Continue with after or with offset and snapshot for fragments.',
@@ -49,16 +51,16 @@ export async function linkCLI(args: string[], send?: Exchange): Promise<Reply> {
   if (!args.length || (args.length === 1 && args[0] === '--help')) return help
   const [name, expected, action, flag, json] = args
   if (!name || !expected || !(args.length === 3 || (args.length === 5 && flag === '--input'))) return invalid()
-  try { return await connect(name, expected, send)({ action, input: JSON.parse(json ?? '{}') }) }
+  try { return await connect(name, expected, send)({ action, input: action === 'note' ? { line: json } : JSON.parse(json ?? '{}') }) }
   catch { return invalid() }
 }
 
 export async function linkServer(name: string, expected: string, send?: Exchange) {
   const { Server } = await import('@modelcontextprotocol/server')
   const ask = connect(name, expected, send)
-  const server = new Server({ name: 'shift-link', version: '1' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'shift-link', version: VERSION }, { capabilities: { tools: {} } })
   server.setRequestHandler('tools/list', async () => ({ tools: [{
-    name: 'shift_link', description: [help.brief, help.directives, help.delivery, help.claim, help.report, help.arrive, help.retry].join(' '),
+    name: 'shift_link', description: [help.brief, help.directives, help.delivery, help.claim, help.report, help.arrive, help.note, help.retry].join(' '),
     inputSchema: { type: 'object', additionalProperties: false, required: ['action'],
       properties: { action: { type: 'string', enum: operation.options }, input: { type: 'object' } } },
   }] }))

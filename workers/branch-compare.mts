@@ -15,7 +15,7 @@ export function branchName(name: string) {
   return clean
 }
 
-export function compare(root: string, left: string, right: string, context: object) {
+export function localGit(root: string, context: object) {
   check(existsSync(join(root,'.git')), 'GIT_PROJECT_REQUIRED')
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)))
   env.GIT_NO_LAZY_FETCH = '1'
@@ -33,6 +33,11 @@ export function compare(root: string, left: string, right: string, context: obje
   }
   const top = git(['rev-parse','--show-toplevel']).trimEnd()
   check(realpathSync.native(top) === realpathSync.native(root),'GIT_PROJECT_REQUIRED')
+  return git
+}
+
+export function compare(root: string, left: string, right: string, context: object) {
+  const git = localGit(root, context)
   const resolve = (branch:string) => git(['rev-parse','--verify','--end-of-options',
     'refs/heads/'+branch+'^{commit}'],'BRANCH_NOT_FOUND').trim()
   const a = resolve(left), b = resolve(right)

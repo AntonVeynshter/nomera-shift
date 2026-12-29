@@ -1,6 +1,6 @@
 {
   "name": "nomera-shift",
-  "version": "0.1.0-pilot.18",
+  "version": "0.2.1",
   "type": "module",
   "description": "Hand off local builds between AI sessions with task ownership, durable run IDs and verified results.",
   "license": "MIT",
@@ -12,6 +12,10 @@
     "nomera-shift-mcp": "bin/nomera-shift-mcp.mjs"
   },
   "scripts": {
+    "build:version": "tsc tools/product-version.mts --strict --module NodeNext --target ES2023 --skipLibCheck --noEmitOnError",
+    "sync:version": "node tools/product-version.mjs --sync",
+    "check:version": "node tools/product-version.mjs && node --test --test-name-pattern=product-version test/workers/project-link.mts",
+    "pretest": "node tools/product-version.mjs",
     "test": "node test/support/run-test-suite.mjs",
     "test:measurement": "node --test --test-concurrency=1 test/support/measurement/*.test.mjs test/support/claude-client/test/*.test.mjs test/support/claude-observer/test/*.test.mjs",
     "test:mcp": "node --test test/mcp-readonly.test.mjs",
@@ -45,11 +49,13 @@
     "docs/agent-census.md",
     "docs/agent-guide.md",
     "docs/agent-observation.md",
+    "docs/asset-sources.md",
     "docs/benchmarks/README.md",
     "docs/benchmarks/chart.mjs",
     "docs/benchmarks/context.mjs",
     "docs/benchmarks/replication.csv",
     "docs/benchmarks/results.csv",
+    "docs/change-impact.md",
     "docs/deployments.md",
     "docs/detail-content-reuse.md",
     "docs/diagnostics.md",
@@ -71,6 +77,7 @@
     "docs/product-direction.md",
     "docs/project-delivery.md",
     "docs/project-owner-setup.md",
+    "docs/quick-notes.md",
     "docs/roles-bootstrap.md",
     "docs/source-find.md",
     "docs/source-list.md",
@@ -84,6 +91,7 @@
     "docs/usage.md",
     "docs/workers-design.md",
     "docs/workers.md",
+    "docs/worktree-recovery.md",
     "examples/configure.mjs",
     "examples/workers/policy.json",
     "examples/workers/profile.json",
@@ -113,5 +121,6 @@
     "ai-agents",
     "task-management",
     "handoff"
-  ]
+  ],
+  "sourceCommitSha256": "eb776a40d57bb305c906bb5efe23d410d856736ad49ab1ba3a86ce222283ccad"
 }

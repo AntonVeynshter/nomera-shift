@@ -11,7 +11,7 @@ export function branchName(name) {
         clean.split('/').every(p => p && !p.startsWith('.') && !p.endsWith('.') && !p.endsWith('.lock')), 'INVALID_BRANCH');
     return clean;
 }
-export function compare(root, left, right, context) {
+export function localGit(root, context) {
     check(existsSync(join(root, '.git')), 'GIT_PROJECT_REQUIRED');
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
     env.GIT_NO_LAZY_FETCH = '1';
@@ -29,6 +29,10 @@ export function compare(root, left, right, context) {
     };
     const top = git(['rev-parse', '--show-toplevel']).trimEnd();
     check(realpathSync.native(top) === realpathSync.native(root), 'GIT_PROJECT_REQUIRED');
+    return git;
+}
+export function compare(root, left, right, context) {
+    const git = localGit(root, context);
     const resolve = (branch) => git(['rev-parse', '--verify', '--end-of-options',
         'refs/heads/' + branch + '^{commit}'], 'BRANCH_NOT_FOUND').trim();
     const a = resolve(left), b = resolve(right);

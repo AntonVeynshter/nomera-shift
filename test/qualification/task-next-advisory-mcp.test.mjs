@@ -1021,8 +1021,26 @@ for (const era of ['legacy', 'modern']) {
     assert.deepEqual((await caller.catalogue()).map(tool => tool.name), CALLER_TOOLS);
     assert.equal(f.storeTraces.length, beforeCallerCatalogue);
     assert.equal(f.requestContexts.length, beforeCallerContexts);
-    assert.deepEqual((await query(caller)).payload, { ...expected(task()),
-      selection: { action: 'claim', basis: 'queue' } });
+    // The original retained card is visible to an unbound read. Personal
+    // selection omits inactive work unless the caller explicitly narrows it.
+    const skipped = value => ({ ...expected(null), selection: {
+      action: 'none', basis: 'noEligibleWork', skipped: { inactive: 1 },
+      firstSkipped: { id: value.id, reason: 'inactive' },
+    } });
+    assert.deepEqual((await query(caller)).payload, skipped(task()));
+    const week = 7 * 86400000;
+    const updated = age => new Date(Date.now() - age).toISOString();
+    const recent = task(TASK, { updatedAt: updated(week - 3600000) });
+    await withTasks(f, [recent], async () =>
+      assert.deepEqual((await query(caller)).payload, { ...expected(recent),
+        selection: { action: 'claim', basis: 'queue' } }));
+    const inactive = task(TASK, { updatedAt: updated(week), resource: 'selected-resource' });
+    await withTasks(f, [inactive], async () => {
+      assert.deepEqual((await query(caller)).payload, skipped(inactive));
+      assert.deepEqual((await query(caller, { resource: inactive.resource })).payload, {
+        ...expected(inactive), selection: { action: 'claim', basis: 'queue' } });
+      assert.deepEqual((await query(caller)).payload, skipped(inactive));
+    });
     await withTasks(f, [active, expired], async () =>
       assert.deepEqual((await query(caller)).payload, { ...expected(active),
         selection: { action: 'continue', basis: 'assigned' } }));

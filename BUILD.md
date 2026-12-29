@@ -4,6 +4,19 @@ Use a fresh practice project first. This exercise runs the current Node executab
 
 From a source tree use the commands below. From an archive installation replace `node bin/nomera-shift.mjs` with `node node_modules/nomera-shift/bin/nomera-shift.mjs` and `node examples/configure.mjs` with `node node_modules/nomera-shift/examples/configure.mjs`. Use the same working directory in both shells.
 
+## Release identity
+
+The root package.json version is authoritative. Edit it once, run `npm run sync:version` and commit
+the updated lock and generated runtime with it. Run `npm run check:version` for the CLI and both MCP
+server identities. The protocol number has its own lifecycle. Rebuild the checker itself with
+`npm run build:version` after editing its TypeScript source.
+
+The 0.2.0 release starts this sequence. Use 0.2.1 for fixes, 0.3.0 for added functionality and 1.0.0
+for the stable release. After that, increment the major number for incompatible changes.
+A version alone cannot identify a build. Match the managed manifest revision to the full Git commit.
+For projected packages, record the package.json sourceCommitSha256 with the archive checksum.
+It is the SHA-256 of the lowercase full input commit ID in ASCII without a newline.
+
 ## Prepare
 
 Run each step separately in PowerShell or a macOS shell. Stop if the directory exists or a command fails. Read the example configuration script before running it.

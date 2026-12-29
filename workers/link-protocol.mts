@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 // Both entry points send exactly one versioned operation to a fixed host.
-export const operation = z.enum(['brief', 'claim', 'report', 'arrive', 'directives', 'inbox', 'relay', 'respond'])
+export const operation = z.enum(['brief', 'claim', 'report', 'arrive', 'directives', 'inbox', 'relay', 'respond', 'note'])
 export const alias = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/)
 export const project = z.string().min(1).max(128).regex(/^[^\p{Cc}]+$/u)
 export const call = z.strictObject({

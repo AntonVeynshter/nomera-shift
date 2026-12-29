@@ -13,7 +13,7 @@ import { readBrief } from './memory-view.mjs';
 import { command, decode, fail, fits, line, maxInput, packet, project, uncertain } from './link-protocol.mjs';
 const grant = z.strictObject({
     enabled: z.literal(true), project, root: z.string().refine(isAbsolute),
-    sessionUuid: z.uuid().toLowerCase(), name: label, access: z.enum(['read', 'work']),
+    sessionUuid: z.uuid().toLowerCase(), name: label, access: z.enum(['read', 'work']), notes: z.boolean().optional(),
 });
 function permission(path) {
     check(isAbsolute(path), 'LINK_DISABLED');
@@ -97,6 +97,10 @@ async function run(p, actor, work, { action, input }) {
         return invoke(p, actor, 'directive', { action: id ? 'show' : 'list', input: JSON.stringify(query), offset, snapshot }, fits, true, context);
     }
     check(work || action === 'inbox', 'LINK_READ_ONLY');
+    if (action === 'note') {
+        const { line } = z.strictObject({ line: z.string().min(1).max(8192) }).parse(input);
+        return invoke(p, actor, 'session', { action, input: line }, fits, true, context, 'link');
+    }
     if (action === 'inbox' || action === 'relay' || action === 'respond') {
         const { offset, snapshot, ...body } = input;
         return invoke(p, actor, 'directive', { action, input: JSON.stringify(body), offset, snapshot }, fits, true, context);
@@ -112,6 +116,8 @@ async function run(p, actor, work, { action, input }) {
         }
         return value;
     }
+    // A remote caller cannot select a host checkout.
+    check(!Object.hasOwn(input, 'worktree'), 'LINK_INVALID_REQUEST');
     return invoke(p, actor, 'session', { action: action === 'report' ? 'leave' : 'arrive',
         input: JSON.stringify(input) }, fits, true, context);
 }
@@ -133,6 +139,8 @@ export async function answer(path, frame) {
         return fail('LINK_INVALID_REQUEST');
     }
     const { root, project, name, sessionUuid, access } = binding;
+    if (request.action === 'note' && !(binding.notes && access === 'work'))
+        return fail('LINK_NOTES_DISABLED');
     if (request.project !== project)
         return fail('LINK_PROJECT_CHANGED');
     let p;

@@ -260,3 +260,9 @@ for (const channel of ['CLI', 'MCP']) {
     assert.deepEqual(f.store.getTask('build'), after)
   })
 }
+import './shortcuts.mts'
+import './impact.mts'
+import './assets.mts'
+import './recovery.mts'
+import './nested-project.mts'
+import './freshness.mts'

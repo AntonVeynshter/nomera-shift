@@ -206,9 +206,11 @@ function fixture(t) {
   }
   assert.equal(Buffer.byteLength(JSON.stringify(quotedRef)), 256);
   const boundaryProject = 'p'.repeat(96);
-  const boundaryInputRef = 'inputs/empty-boundary.txt';
+  const boundaryInputRef = 'inputs/boundary.txt';
   const boundaryInputPath = path.join(projectRoot, ...boundaryInputRef.split('/'));
-  const boundaryInputBytes = Buffer.alloc(0);
+  // A three-digit byte count makes even the short server identity cross
+  // the quoted-reference boundary. Read these bytes through the real producer.
+  const boundaryInputBytes = Buffer.alloc(100);
   fs.writeFileSync(boundaryInputPath, boundaryInputBytes, { flag: 'wx' });
   assert.equal(Buffer.byteLength(JSON.stringify(boundaryRef), 'utf8'), 256);
   assert.equal(boundaryProject.length, 96);
@@ -254,7 +256,7 @@ function fixture(t) {
   }) + '\n', { flag: 'wx' });
   return { root, projectRoot, sourceRoot, dbPath, helper, executable, inspector, inspectorState,
     inputPath, inputBytes, outputPath, outputRef, longRef, commandFiles,
-    quotedRef, boundaryRef, boundaryResource, boundaryProject, boundaryInputPath,
+    quotedRef, boundaryRef, boundaryResource, boundaryProject, boundaryInputPath, boundaryInputBytes,
     profile, profileFile, profileBytes, cleanups,
     detailsPath: path.join(projectRoot, '.nomera-shift', 'details'),
     operationsPath: path.join(projectRoot, '.nomera-shift', 'operations'),
@@ -307,7 +309,8 @@ function guardFiles(f) {
     if (active && writeNames.includes(name)) return fail(name);
     if (name === 'readSync') {
       const count = original.call(fs, file, ...args);
-      if (active && opened.get(file) === normalized(f.inputPath) && count > 0) {
+      if (active && count > 0 && [f.inputPath, f.boundaryInputPath].some(
+        input => opened.get(file) === normalized(input))) {
         stats.inputBytes += count;
         if (inputHook) { const hook = inputHook; inputHook = null; hook(); }
       }
@@ -808,11 +811,11 @@ for (const era of ['legacy', 'modern']) {
     await withProfile(f, boundaryProfile, async () => {
       const boundarySession = await attach(createReadOnlyServer({ projectPath: f.projectRoot, env: {} }));
       try {
-        const boundaryFull = { commands: 2, inputs: 1, inputBytes: 0 };
+        const boundaryFull = { commands: 2, inputs: 1, inputBytes: f.boundaryInputBytes.length };
         const boundaryExpected = { ...normal,
           projectId: f.boundaryProject, commandRef: f.boundaryRef,
           commandDigest: f.commandFiles.get(f.boundaryRef).digest,
-          resourceId: f.boundaryResource, inputBytes: 0 };
+          resourceId: f.boundaryResource, inputBytes: f.boundaryInputBytes.length };
         const produced = await query(boundarySession, { commandRef: f.boundaryRef }, boundaryFull);
         const actualValue = assertSuccess(produced, boundaryExpected);
         assert.equal(actualValue.commandRef, f.boundaryRef);
@@ -905,7 +908,7 @@ for (const era of ['legacy', 'modern']) {
     const f = fixture(t);
     const id = 'Я'.repeat(255);
     assert.equal(Buffer.byteLength(JSON.stringify(id)), 512);
-    const output = { ...expectedNormal(f), commandRef: f.quotedRef,
+    const output = { ...expectedNormal(f), commandRef: f.quotedRef, inputBytes: f.boundaryInputBytes.length,
       startedAt: new Date().toISOString(), observedAt: new Date().toISOString() };
     let calls = 0;
     t.mock.module('../../src/command-preflight.mjs', { namedExports: {
@@ -924,9 +927,19 @@ for (const era of ['legacy', 'modern']) {
       assert.ok(bytes(small.neutral) <= 1792);
       const expanded = bytes(modernFrame(small.neutral, id));
       assert.ok(expanded > 2048);
+      // Derive two *admitted* IDs from the complete, branded envelope.
+      const fit = 'x'.repeat(2048 - bytes(modernFrame(small.neutral, '')));
+      const over = fit + 'x';
+      assert.ok(Buffer.byteLength(JSON.stringify(over)) <= 512);
+      assert.equal(bytes(modernFrame(small.neutral, fit)), 2048);
+      assert.equal(bytes(modernFrame(small.neutral, over)), 2049);
+      const exact = await session.callWithId(TOOL, { commandRef: REF }, fit);
+      assert.deepEqual(exact.payload, output);
+      assert.equal(bytes(modernFrame(exact.neutral, fit)), 2048);
+      assertError(await session.callWithId(TOOL, { commandRef: REF }, over), 'MCP_OUTPUT_TOO_LARGE');
       const result = await session.callWithId(TOOL, { commandRef: REF }, id);
       assertError(result, 'MCP_OUTPUT_TOO_LARGE');
-      assert.equal(calls, 2);
+      assert.equal(calls, 4);
       t.diagnostic('Controlled modern-size candidate / actual refusal frame: ' + expanded + ' / ' + result.frameBytes);
     } finally { await session.close(); }
   });

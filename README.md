@@ -77,7 +77,7 @@ Both checks should return `"ok":true`. The MCP check loads the runtime without o
 Open an empty directory beside the archive. Substitute the filename of your build if it differs.
 
 ```sh
-npm install --offline --ignore-scripts --no-save --no-audit --no-fund ../nomera-shift-0.1.0-pilot.18.tgz
+npm install --offline --ignore-scripts --no-save --no-audit --no-fund ../nomera-shift-0.2.1.tgz
 npx --offline --yes nomera-shift demo
 node node_modules/nomera-shift/bin/nomera-shift-mcp.mjs --check
 ```

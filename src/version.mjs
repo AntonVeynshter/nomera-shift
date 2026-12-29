@@ -1,2 +1,2 @@
-// Immutable pilot candidate identity; actual acceptance is recorded separately.
-export const VERSION = '0.1.0-pilot.18';
+// Generated from package.json by npm run sync:version.
+export const VERSION = '0.2.1';

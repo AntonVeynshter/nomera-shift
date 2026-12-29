@@ -28,8 +28,17 @@ function attach(p: Profile, page: Page, fits: Fits) {
 type Args = [profile: Profile, input: object, actor: object, context: object, fits: Fits]
 export function readBrief(...args: Args) {
   const { baseBrief } = load('../brief.mjs') as { baseBrief: (...args: Args) => Page }
-  const page = baseBrief(...args)
-  return attach(args[0], page, args[4])
+  const [profile,input,actor,ctx,fits] = args
+  // The formatter budgets the full holder view first, then detail pointers and optional hints.
+  // Reserve the warning before that choice so it cannot displace the stop or next action.
+  const caller = (actor as {sessionUuid?:string} | undefined)?.sessionUuid?.toLowerCase()
+  const accepts = (value: object) => {
+    const row = value as {scope?:string; assignment?:string; holder?:{sessionUuid?:string}}
+    return caller && row.scope==='task' && row.assignment==='live' && row.holder?.sessionUuid?.toLowerCase()===caller
+      ? fits({...value,worktreeStatus:'SNAPSHOT_SUPERSEDED'}) : fits(value)
+  }
+  const page = baseBrief(profile,input,actor,ctx,accepts)
+  return attach(profile,page,accepts)
 }
 type InspectArgs = [kind: string, ...Args, project: unknown]
 export function inspect(...args: InspectArgs) {

@@ -1,6 +1,40 @@
 // Keep optional dependencies lazy for projects without memory.
 import { createRequire } from 'node:module';
 const load = createRequire(import.meta.url);
+export function sampleWork(p, actor, source) {
+    try {
+        if (!actor || source.ok === false || source.replayed || !p?.root)
+            return;
+        const id = source.target?.id ?? source.task?.id ?? (source.scope === 'task' ? source.id : undefined);
+        if (!id)
+            return;
+        const { capture } = load('./recovery.mjs');
+        return capture(p, actor, id);
+    }
+    catch {
+        return 'SNAPSHOT_FAILED';
+    }
+}
+export function withObservation(body, status, fits) {
+    if (!status)
+        return body;
+    const result = { ...body, worktreeStatus: status };
+    if (fits(result))
+        return result;
+    if ('scope' in body && body.scope === 'task') {
+        // Keep the task, restrictions, work, verification, blockers and next action intact.
+        // Reclaim space only from absent optional fields on a full task brief.
+        const short = { ...result };
+        for (const field of ['lastNote', 'role', 'resource', 'lastConfirmed']) {
+            if (short[field] !== null)
+                continue;
+            delete short[field];
+            if (fits(short))
+                return short;
+        }
+    }
+    return body;
+}
 function enrich(p, actor, source, body, fits) {
     if (!actor || !body.ok || body.replayed || source.replayed)
         return body;
@@ -65,9 +99,15 @@ export function pickupLine(p, actor, source, output, reading = false) {
     try {
         const body = JSON.parse(output);
         const fits = (v) => Buffer.byteLength(JSON.stringify(v) + '\n') <= 1792;
+        // A personal task recommendation must not launch Git or save a checkout.
+        // Holder briefs and actual work still sample the worktree.
+        const advisory = reading && source.selection !== undefined;
+        const status = body.ok && !body.replayed && !advisory ? sampleWork(p, actor, reading ? body : source) : undefined;
         const base = enrich(p, actor, source, body, fits);
-        const value = reading || 'directives' in base ? delivery(p, actor, base, fits) : base;
-        return value === body ? output : JSON.stringify(value) + '\n';
+        // Native mutation receipts must match an exact replay, even after the checkout changes.
+        const observed = source.operation || body.operation ? base : withObservation(base, status, fits);
+        const response = reading || 'directives' in base ? delivery(p, actor, observed, fits) : observed;
+        return response === body ? output : JSON.stringify(response) + '\n';
     }
     catch {
         return output;
@@ -80,8 +120,10 @@ export function pickupWire(p, actor, response, fits, reading = false) {
         const body = JSON.parse(response.content[0].text);
         const encode = (v) => ({ ...response, content: [{ ...response.content[0], text: JSON.stringify(v) }] });
         const accepts = (v) => fits(encode(v));
+        const status = sampleWork(p, actor, body);
         const base = reading ? body : enrich(p, actor, body, body, accepts);
-        const value = reading || ('directives' in base && body.operation) ? delivery(p, actor, base, accepts) : base;
+        const observed = body.operation ? base : withObservation(base, status, accepts);
+        const value = reading || ('directives' in base && body.operation) ? delivery(p, actor, observed, accepts) : observed;
         return value === body ? response : encode(value);
     }
     catch {
@@ -128,6 +170,7 @@ export function nextPickup(p, actor) {
                 const accepts = (v) => fits(encode(v));
                 let result = body;
                 if (held && body.task?.id === held.id && body.selection?.action === 'continue') {
+                    // Advisory selection uses the existing snapshot, without a recovery write.
                     if (repeat && accepts({ ...body, repeat }))
                         result = { ...body, repeat };
                     if (enabled(p)) {
