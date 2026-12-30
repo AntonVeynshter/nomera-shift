@@ -10,10 +10,11 @@ import { taskNotice, compact } from './directive-view.mjs';
 import { invoke } from './gateway.mjs';
 import { ordinary } from './directive-receipts.mjs';
 import { readBrief } from './memory-view.mjs';
-import { command, decode, fail, fits, line, maxInput, packet, project, uncertain } from './link-protocol.mjs';
+import { command, decode, fail, fits, isLook, line, maxPiece, packet, project, uncertain } from './link-protocol.mjs';
 const grant = z.strictObject({
     enabled: z.literal(true), project, root: z.string().refine(isAbsolute),
     sessionUuid: z.uuid().toLowerCase(), name: label, access: z.enum(['read', 'work']), notes: z.boolean().optional(),
+    look: z.boolean().optional(),
 });
 function permission(path) {
     check(isAbsolute(path), 'LINK_DISABLED');
@@ -133,13 +134,20 @@ export async function answer(path, frame) {
     }
     let request;
     try {
-        request = packet.parse(decode(frame));
+        request = packet.parse(decode(frame, maxPiece));
+        if (request.action !== 'picture')
+            decode(frame);
     }
     catch {
         return fail('LINK_INVALID_REQUEST');
     }
     const { root, project, name, sessionUuid, access } = binding;
-    if (request.action === 'note' && !(binding.notes && access === 'work'))
+    const look = isLook(request);
+    if (look && !binding.look)
+        return fail('LINK_LOOKS_DISABLED', 'The owner of the project has to allow it on the host with "look": true.');
+    if (!look && request.client)
+        return fail('LINK_INVALID_REQUEST');
+    if (!look && request.action === 'note' && !(binding.notes && access === 'work'))
         return fail('LINK_NOTES_DISABLED');
     if (request.project !== project)
         return fail('LINK_PROJECT_CHANGED');
@@ -155,6 +163,11 @@ export async function answer(path, frame) {
     catch {
         return fail('LINK_PROJECT_UNAVAILABLE');
     }
+    if (look) {
+        const { lookCall } = await import('./link-look.mjs');
+        const result = await lookCall(p, { name, sessionUuid }, access === 'work', request, createExecutionContext());
+        return request.action === 'picture' || fits(result) ? result : uncertain();
+    }
     try {
         const result = await run(p, { name, sessionUuid }, access === 'work', request);
         guard(result);
@@ -166,9 +179,8 @@ export async function answer(path, frame) {
             fail(code, 'Stop. Check the task brief and directives before continuing. Retry writes only with the same request.');
     }
 }
-async function serve() {
-    const path = process.argv[2];
-    if (!path || process.argv.length !== 3 || process.env.SSH_ORIGINAL_COMMAND !== command)
+async function serve(path) {
+    if (!path || process.env.SSH_ORIGINAL_COMMAND !== command)
         return fail('LINK_DISABLED');
     const timer = setTimeout(() => process.stdin.destroy(new Error('Timeout')), 10000);
     try {
@@ -176,7 +188,7 @@ async function serve() {
         let size = 0;
         for await (const part of process.stdin) {
             size += part.length;
-            if (size > maxInput)
+            if (size > maxPiece)
                 return fail('LINK_INVALID_REQUEST');
             parts.push(part);
         }
@@ -187,5 +199,9 @@ async function serve() {
         clearTimeout(timer);
     }
 }
+// The same entry for `link host GRANT`, so that a key line can name a launcher that stays the same after an update.
+export async function host(args) {
+    process.stdout.write(line(await serve(args.length === 1 ? args[0] : undefined).catch(uncertain)));
+}
 if (import.meta.main)
-    process.stdout.write(line(await serve().catch(uncertain)));
+    await host(process.argv.slice(2));

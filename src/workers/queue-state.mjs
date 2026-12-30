@@ -26,6 +26,71 @@ export function allQueues(db) {
     return db.prepare('SELECT value FROM meta WHERE key>=? AND key<? ORDER BY key')
         .all(prefix, 'shift.resource/').map(item => JSON.parse(String(item.value)));
 }
+// Only the time spent in line, so the owner can see what sharing costs. No names and no counts.
+export function waited(db, entry, at) {
+    const ms = at - Date.parse(entry.since);
+    if (!(ms > 0))
+        return;
+    const key = 'shift.wait.' + iso(at).slice(0, 10);
+    const row = db.prepare('SELECT value FROM meta WHERE key=?').get(key);
+    const sum = row ? JSON.parse(String(row.value)).ms : 0;
+    db.prepare('INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+        .run(key, JSON.stringify({ at, ms: sum + ms }));
+}
+const keepAway = 2 * 86400000;
+export const front = (q) => (q.offer !== null && q.line.find(e => e.ticket === q.to)) || q.line.find(e => !e.away);
+// Nobody has an exclusive offer now: whoever asks first gets it.
+export const openTo = (q, a) => !q.owner && (q.offer === null || mine(front(q), a));
+// The next announced return among these places.
+export const booked = (line) => line.reduce((a, e) => e.back && !(a && a.back <= e.back) ? e : a, undefined);
+function offerNext(q, from, freed = from) {
+    q.offer = null;
+    const first = front(q);
+    q.to = first?.ticket;
+    if (first)
+        q.offer = (first.due ? Math.max(freed, first.due) : Math.max(from, Date.parse(first.since))) + q.offerMs;
+}
+// Asking again means being here again. With `back` the place is kept for that time instead.
+export function returning(entry, now = 0, back) {
+    delete entry.away;
+    delete entry.back;
+    if (back === undefined)
+        return;
+    if (!(back > now && back <= now + 86400000))
+        fail('BACK_WITHIN_A_DAY', 'Give a time within the next 24 hours.');
+    delete entry.due;
+    entry.back = back;
+    entry.away = now;
+}
+// Leaving a place passes a running offer on with a full window.
+export function leave(q, entry, at) {
+    const offered = q.offer !== null && front(q) === entry;
+    q.line.splice(q.line.indexOf(entry), 1);
+    if (offered)
+        offerNext(q, at);
+}
+export function occupy(q, entry, from, leaseMs, maxMs) {
+    const { away, missed, back, due, ...rest } = entry, at = q.line.indexOf(entry);
+    // Only announced returns of those who stand in front limit a turn. Whoever waited in line gets a full one.
+    const limit = Math.min(from + maxMs, booked(at < 0 ? q.line : q.line.slice(0, at))?.back ?? Infinity);
+    if (q.line.includes(entry))
+        q.line.splice(q.line.indexOf(entry), 1);
+    q.offer = null;
+    delete q.to;
+    delete q.passed;
+    q.owner = { ...rest, from, until: Math.min(from + leaseMs, limit), limit };
+}
+// Longer, but never beyond the limit that was named at the first moment. False when nothing is left to add.
+export function extend(q, at, leaseMs, maxMs) {
+    const owner = q.owner;
+    owner.from ??= (owner.until ?? at) - leaseMs;
+    owner.limit ??= owner.from + maxMs;
+    const until = Math.min(at + leaseMs, owner.limit);
+    if (until <= (owner.until ?? 0))
+        return false;
+    owner.until = until;
+    return true;
+}
 export function expired(q, at) {
     return !!q.owner && q.owner.until !== null && q.owner.until <= at && !q.owner.run;
 }
@@ -67,6 +132,7 @@ export function loadQueue(db, name, at, offerMs) {
         if (actual || q.owner?.task) {
             q.owner = actual;
             q.offer = null;
+            delete q.passed;
         }
         q.nativeRevision = revision;
     }
@@ -76,30 +142,58 @@ export function loadQueue(db, name, at, offerMs) {
 // A pure read projects elapsed time without writing or renewing a place.
 export function advance(q, at) {
     at = Math.max(q.seen, at);
+    pass(q, at);
+    if (q.line.some(e => e.away && at - e.away > keepAway))
+        q.line = q.line.filter(e => !e.away || at - e.away <= keepAway);
+}
+function pass(q, at) {
     // Transfers keep the task ID but change the holder. Apply this invariant
     // on reads of older queues too, before charging time to a waiting session.
     const holder = q.owner?.task ? q.owner.actor : undefined;
     if (holder) {
-        const index = q.line.findIndex(entry => mine(entry, holder));
-        if (index >= 0)
-            q.line.splice(index, 1);
-        if (index === 0 && q.offer !== null)
-            q.offer = q.line.length ? at + q.offerMs : null;
+        const entry = q.line.find(e => mine(e, holder));
+        if (entry)
+            leave(q, entry, at);
     }
     if (q.owner && !expired(q, at))
         return;
-    const start = q.owner?.until ?? at;
+    let start = q.owner?.until ?? at, freed = q.owner ? start : q.seen;
     if (q.owner?.task && q.owner.run === null)
         q.owner = null;
-    while (q.line.length) {
-        q.offer ??= Math.max(start, Date.parse(q.line[0].since)) + q.offerMs;
+    for (const e of q.line)
+        if (e.back && at >= e.back - q.offerMs) {
+            e.due = e.back;
+            delete e.back;
+            delete e.away;
+        }
+    for (;;) {
+        // After one missed turn a free resource stands open for everybody in line, so it does not idle
+        // through one window after another. An uninspected one is still offered strictly in order.
+        if (q.offer === null) {
+            if (q.passed && !q.owner && !front(q)?.due)
+                return;
+            offerNext(q, start, freed);
+        }
+        const first = front(q);
+        if (!first || q.offer === null) {
+            q.offer = null;
+            return;
+        }
         if (at < q.offer)
             return;
-        const end = q.offer;
-        q.line.shift();
-        q.offer = q.line.length ? Math.max(end, Date.parse(q.line[0].since)) + q.offerMs : null;
+        start = freed = q.offer;
+        q.offer = null;
+        q.passed = true;
+        first.away = start;
+        delete first.due;
+        // The first time the place stays. Twice in a row means the end of the line.
+        if (first.missed) {
+            delete first.missed;
+            q.line.push(...q.line.splice(q.line.indexOf(first), 1));
+        }
+        else
+            first.missed = true;
     }
-    q.offer = null;
 }
 export function describe(q, actor, now) {
     const at = Math.max(q.seen, now);
@@ -108,24 +202,26 @@ export function describe(q, actor, now) {
     const stale = expired(q, at);
     const index = q.line.findIndex(e => mine(e, actor));
     const own = mine(held, actor);
-    const first = q.line[0];
+    const first = front(q), away = q.line.filter(e => e.away).length, later = booked(q.line);
+    const turn = index >= 0 && (stale ? !first || mine(first, actor) : openTo(q, actor));
     const status = held?.run ? 'operation' : stale ? 'expired_unverified'
-        : held ? held.until === null ? 'unknown' : 'held' : first ? 'offered' : 'free';
+        : held ? held.until === null ? 'unknown' : 'held' : q.offer ? 'offered' : 'free';
     const state = own && !stale ? held?.task ? 'task' : 'owned'
-        : index === 0 && q.offer ? stale ? 'check' : 'confirm'
+        : turn ? stale ? 'check' : 'confirm'
             : index >= 0 ? 'queued' : stale && !first ? 'check' : status;
     return {
         resource: q.name, state, status,
         ...(own && !held?.task && { ticket: held?.ticket }),
-        ...(index >= 0 && { ticket: q.line[index].ticket, position: index + 1 }),
+        ...(index >= 0 && { ticket: q.line[index].ticket, position: index + 1, ...(q.line[index].missed && { missed: true }) }),
         ...(held && {
             holder: held.actor, reason: held.reason, until: held.until === null ? null : iso(held.until),
+            ...(held.renewed && { renewed: held.renewed }), ...(held.limit && { latest: iso(held.limit) }),
             ...(held.priority && { priority: held.priority }),
             ...(held.task && { task: held.task }),
             ...(held.run && { run: held.run, next: 'Inspect the existing task run. Wait or resume to reconcile.' }),
             ...(stale && { check: held.ticket, next: 'Verify the previous work stopped, then take with checked.' }),
         }),
-        waiting: q.line.length,
+        waiting: q.line.length - away, ...(away && { away }), ...(later && { keptFor: { name: later.actor.name, at: iso(later.back) } }),
         ...(first && { nextHolder: first.actor, ...(first.priority && { nextPriority: first.priority }) }),
         ...(q.offer && { confirmBy: iso(q.offer) }),
         ...(now < q.seen && { clock: 'behind' }),
@@ -152,7 +248,7 @@ function permits(q, sessionId, at) {
         return false;
     if (q.owner)
         return !q.owner.task && session(q.owner.actor) === sessionId;
-    return !q.line.length || session(q.line[0].actor) === sessionId;
+    return q.offer === null || session(front(q)?.actor) === sessionId;
 }
 export function queueBlocks(db, name, actor, task, at) {
     const q = stored(db, name);
@@ -189,8 +285,10 @@ export function nativeQueueChange(db, name, taskId, revision, clock, fail) {
                 fail('RESOURCE_BUSY', 'Check resource list for the current reservation.', { resource: name });
         }
         q.owner = next;
-        if (!stale)
+        if (!stale) {
             q.offer = null;
+            delete q.passed;
+        }
     }
     else if (q.owner?.task) {
         const row = db.prepare('SELECT metadata_json FROM task_meta WHERE task_id=?').get(q.owner.task);

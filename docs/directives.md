@@ -28,6 +28,7 @@ Each distinct write needs a fresh request key. On a lost reply repeat the same a
 | One session | `{"kind":"agent","id":"UUID-A"}` |
 | One task | `{"kind":"task","id":"build"}` |
 | Tasks using a resource | `{"kind":"resource","id":"studio"}` |
+| Work shown from one place, only in [looks](looks.md) | `{"kind":"place","id":"West pier"}` |
 
 Replace placeholders with actual session UUIDs. Groups accept 1 to 512 distinct UUIDs. Task, resource and role keys match exactly. A personal restriction follows its session. Task, role, resource and project restrictions follow the work when the holder changes. An unbound read of a task uses its holder for personal matching when available. Use a bound session for personal advice.
 

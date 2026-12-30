@@ -5,6 +5,10 @@ if (process.argv.length === 3 && process.argv[2] === 'demo') {
 } else if (process.argv[2] === 'link') {
   const { linkMain } = await import('../src/workers/project-link.mjs');
   await linkMain(process.argv.slice(3));
+} else if (['open', 'connect', 'client'].includes(process.argv[2]) ||
+    (process.argv[2] === 'look' && ['open', 'demo', 'accept', 'return', 'key', 'save'].includes(process.argv[3]))) {
+  const { lookMain } = await import('../src/workers/look-cli.mjs');
+  await lookMain(process.argv.slice(2));
 } else if (process.argv[2] === 'mcp') {
   process.argv.splice(2, 1);
   await import('./nomera-shift-mcp.mjs');

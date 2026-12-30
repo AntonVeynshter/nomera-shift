@@ -25,8 +25,8 @@ shiftq done m1
 ```
 TAKE reserves or queues. Start only on owned. Confirm offers with a new take ID.
 FREE names the original take ID. A late retry cannot free a new reservation.
-BERU uses edit on a task you hold. Check conflicts before editing.
-OTDAYU uses give to release those files and the task with proof, result and next step.
+EDIT claims files for a task you hold. Check conflicts before editing. In Russian notes this step is called BERU, "I take".
+GIVE releases those files and the task with proof, result and next step. In Russian notes it is OTDAYU, "I hand over".
 After edits to the assignment use the full commands with a fresh fence.
 Tell sends a project paraphrase. Read records receipt on full delivery. Report blocked or done.
 Keep the same ID and input on retry. Do not reuse stale receipts for new work.

@@ -580,10 +580,10 @@ function help() {
       'nomera-shift task resume ID | verify ID | finish ID --evidence REF',
       'nomera-shift task review ID --help',
       'nomera-shift task question-read ID QUESTION_ID | question-resolve ID QUESTION_ID --text TEXT',
-      'nomera-shift request show --help', 'nomera-shift history [--task ID]', 'nomera-shift details show details:UUID [--offset N]',
+      'nomera-shift request show --help', 'nomera-shift history [--task ID]', 'nomera-shift details show details:UUID',
       'nomera-shift outbox send --title TEXT --text TEXT --request-id ID | list [--after MESSAGE_ID] | show MESSAGE_ID',
       'nomera-shift deployment list | show ID | verify ID | compare ID',
-      'nomera-shift command check REF', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift resource|files|session|cleanup|directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
+      'nomera-shift command check REF', 'nomera-shift game --help', 'nomera-shift usage --help', 'nomera-shift agents --help', 'nomera-shift open|connect|look|resource|files|session|cleanup|directive|handoff|knowledge|ai --help', 'nomera-shift demo'],
     globals: '--project PATH --agent-id UUID --agent NAME --request-id ID --revision N --assignment ID',
   };
 }
@@ -896,7 +896,7 @@ export async function runCLI(args, { cwd = process.cwd(), env = process.env, ope
           (positional[2] === undefined || positional[2] === 'help'))));
     if (!helpOnly && flags.project !== undefined &&
         !(positional[0] === 'task' && TASK_AUTHOR_ACTIONS.has(positional[1]))) required(flags, 'project');
-    if (['ai', 'knowledge', 'handoff', 'directive', 'resource', 'files', 'session', 'cleanup'].includes(positional[0])) {
+    if (['look', 'ai', 'knowledge', 'handoff', 'directive', 'resource', 'files', 'session', 'cleanup'].includes(positional[0])) {
       const { invoke, help, requiresArtifactRoots } = await import('./workers/gateway.mjs');
       const [scope, action] = positional;
       if (flags.help || !action || action === 'help') return finishOutput(help(scope));

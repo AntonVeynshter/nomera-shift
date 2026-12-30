@@ -1,12 +1,13 @@
 import { z } from 'zod';
-import { admin, bytes, check, digest, guard, integer, reason, SemanticFailure } from './core.mjs';
+import { admin, bytes, check, digest, guard, integer, reason, SemanticFailure, Told } from './core.mjs';
 import { knowledge } from './knowledge.mjs';
 import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs';
 const actions = {
+    look: ['next', 'submit', 'list', 'show', 'note', 'turn', 'rules'],
     cleanup: ['scan', 'list', 'close', 'undo'],
     session: ['arrive', 'leave', 'note', 'recover'],
     files: ['claim', 'check', 'list', 'release', 'allow', 'submit', 'compare', 'impact', 'rechecks', 'sources', 'findings', 'credits'],
-    resource: ['take', 'release', 'list', 'wait'],
+    resource: ['take', 'renew', 'release', 'list', 'wait'],
     directive: ['publish', 'replace', 'revoke', 'list', 'history', 'show', 'relay', 'inbox', 'respond', 'status'],
     handoff: ['publish', 'replace', 'withdraw', 'read', 'link', 'inbox', 'outbox', 'show'],
     knowledge: [
@@ -55,7 +56,7 @@ const actions = {
         'resolve',
     ],
 };
-const group = z.enum(['knowledge', 'ai', 'handoff', 'directive', 'resource', 'files', 'session', 'cleanup']);
+const group = z.enum(['look', 'knowledge', 'ai', 'handoff', 'directive', 'resource', 'files', 'session', 'cleanup']);
 const input = z.strictObject({
     action: z.string().min(1).max(32),
     input: z.string().max(60000).optional(),
@@ -74,6 +75,7 @@ const readable = new Set([
     'check',
     'list',
     'show',
+    'rules',
     'hints',
     'inbox',
     'outbox',
@@ -126,6 +128,8 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context, 
         check(bytes(args) <= 65536, 'INPUT_TOO_LARGE');
         const { action, input: encoded, offset = 0, snapshot } = input.parse(args);
         const key = group.parse(scope);
+        // An answer belongs to the person. Agents get no action for it.
+        check(!(key === 'look' && ['accept', 'return', 'open', 'key', 'demo', 'save', 'rule', 'unrule'].includes(action)), 'PERSON_ONLY');
         check(actions[key].includes(action) && !(mcp && ['serve', 'watch'].includes(action)), 'UNKNOWN_ACTION');
         check((readable.has(action) && !(key === 'files' && action === 'sources')) || (action === 'recall' && offset > 0) || (!offset && !snapshot), 'MUTATION_PAGE_REFUSED');
         if (key === 'session' && action === 'note') {
@@ -137,6 +141,13 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context, 
         const data = encoded ? JSON.parse(encoded) : {};
         guard({ actor, data });
         let result;
+        if (key === 'look') {
+            const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext();
+            result = (await import('./look-agent.mjs')).lookAction(p, actor, action, data, budget, undefined, origin === 'link');
+            if (!readable.has(action))
+                return { ok: true, ...result };
+            return bounded({ ok: true, ...result }, fits, offset, snapshot);
+        }
         if (key === 'session') {
             const { sessionAction } = await import('./session.mjs');
             const budget = context ?? (await import('../execution-context.mjs')).createExecutionContext();
@@ -250,11 +261,13 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context, 
     catch (e) {
         if (e instanceof SemanticFailure)
             return { ok: false, error: e.detail };
-        return { ok: false, error: { code: e instanceof SyntaxError ? 'INVALID_JSON' : reason(e) } };
+        if (scope === 'look')
+            return (await import('./look-help.mjs')).refusal(e instanceof SyntaxError ? 'INVALID_JSON' : reason(e), e instanceof Told ? e.say : undefined);
+        return { ok: false, error: { code: e instanceof SyntaxError ? 'INVALID_JSON' : reason(e), ...(e instanceof Told && { say: e.say }) } };
     }
 }
 export const toolsForCaller = () => Object.entries(actions).map(([name, ops]) => ({
-    name: ['resource', 'files', 'session', 'cleanup'].includes(name) ? 'shift_' + name : 'shift_' + name,
+    name: ['look', 'resource', 'files', 'session', 'cleanup'].includes(name) ? 'shift_' + name : 'shift_' + name,
     description: 'Optional ' +
         name +
         ' actions. Supply input as JSON text. No secrets. ' +
@@ -282,6 +295,16 @@ export const toolsForCaller = () => Object.entries(actions).map(([name, ops]) =>
 export const help = (scope) => ({
     ok: true,
     actions: actions[group.parse(scope)],
+    ...(scope === 'look' && {
+        next: 'Use {} for your task: yours, sent back by the person, or the next one. It is assigned to you.',
+        submit: 'Use {task, before, after} or {title, before, after} for work without a task. Optional place, build, note. Paths of pictures or videos in the project. Before may be omitted for something new. For a change nobody can see use unseen with the reason, pictures are optional then.',
+        reads: 'List {} or {all:true}. Show {look}.',
+        note: 'Use {task, text} for progress, add ask:true for a question to the person.',
+        rules: 'Use {} or {place} for what the person wants every time.',
+        turn: 'Use {name} before a shared thing such as editor, {name, done:true} after. Add checked:true if you made sure the earlier user is gone.',
+        person: 'The person runs: nomera-shift open. Or in their own terminal: nomera-shift look accept LOOK, nomera-shift look return LOOK "words".',
+        guide: 'See docs/looks.md.',
+    }),
     ...(scope === 'cleanup' && {
         scan: 'Use {request}. List {scan,group?} or {batch}. Inspect evidence with task show and history.',
         close: 'Owner only. Use {scan,group,yes:true,request} or replace group with tasks (IDs).',
@@ -289,7 +312,7 @@ export const help = (scope) => ({
     }),
     ...(scope === 'session' && {
         recover: 'Use {task} for a read-only checkpoint after expiry. Use {task,detail:true} for all files.',
-        note: 'Plain input: take ID RESOURCE REASON / free ID / edit ID TASK BRANCH PATH... / give ID PROOF RESULT | NEXT / tell ID TEXT / read ID / done ID / blocked ID REASON.',
+        note: 'Plain input: take ID RESOURCE REASON / stay ID TAKE-ID / free ID / edit ID TASK BRANCH PATH... / give ID PROOF RESULT | NEXT / tell ID TEXT / read ID / done ID / blocked ID REASON.',
         arrive: 'Use {task,request,nextVisit?,worktree?} for your own assignment. Use a project-relative checkout. Keep the fence.',
         leave: 'Use {task,request,fence,result,evidence,next,mode,nextVisit?}. Choose renew or release.',
         timing: 'Use ISO timestamps with a UTC offset. Check the original operation before continuing.',
@@ -303,7 +326,9 @@ export const help = (scope) => ({
     }),
     ...(scope === 'resource' && {
         take: 'Use {resource,reason,request}. Confirm an offer with a fresh request. Set checked to the inspected stale ticket.',
+        renew: 'Use {resource,ticket,request,reason?} before your time ends. The reply has until and latest, the limit for one turn.',
         release: 'Use {resource,ticket,request}. Save the ticket from take. Reuse an identical request on retry.',
+        missed: 'A missed offer keeps your place. Two in a row move you to the end. Take with back (ISO time, within a day) keeps it for your return.',
         read: 'List {} or {resource}. Wait {resource,waitMs} up to 15000 ms. No background wakeup.',
     }),
     ...(scope === 'directive' && {

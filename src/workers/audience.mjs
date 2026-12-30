@@ -15,6 +15,7 @@ export function holders(db, tick) {
 export function addresses(scope, session, work) {
     switch (scope.kind) {
         case 'project': return true;
+        case 'place': return false;
         case 'agent': return scope.id === session;
         case 'group': return scope.agents.includes(session);
         default: return work.some(row => row.sessionUuid === session && row[scope.kind] === scope.id);

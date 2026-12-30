@@ -1,6 +1,6 @@
 # NOMERA Shift user guide
 
-[Overview](README.md) · [Daily checks](#daily-checks) · [Memory](#reusing-a-prior-result) · [Addressed handoffs](docs/handoffs.md) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
+[Overview](README.md) · [See the work and answer](#see-the-work-and-answer) · [Daily checks](#daily-checks) · [Memory](#reusing-a-prior-result) · [Addressed handoffs](docs/handoffs.md) · [Team workflow](#team-workflow) · [Recovery](#when-a-session-disappears) · [Administration](ADMIN_GUIDE.md)
 
 ## Your first project
 
@@ -102,6 +102,22 @@ Look for the two creations, the claim and technical acceptance. The claim receip
 
 If `changes` returns a `page`, follow it as described below. Keep the final `point` for your next check. When finished, close this practice terminal to discard the identity settings. Remove only the unique `shift-demo-…` folder printed in step 1 if you no longer need it. The source checkout is separate.
 
+## See the work and answer
+
+You do not need any of the commands above to follow your own agents. Connect Claude Code or Codex once in the project folder and open your page.
+
+```sh
+node PATH_TO/Shift/bin/nomera-shift.mjs connect
+node PATH_TO/Shift/bin/nomera-shift.mjs open
+```
+
+1. On top is what waits for your answer, with pictures before and after. Press **Accept**, or say what should change and press **Send back**. Drag on the picture to show the place.
+2. If you want something every time, press **Always** next to your words. Agents read such a rule before they show you the next result. **Your rules** lists them all, and **Delete** removes one.
+3. Below you see who works on what and where somebody is stuck. Add a task in one sentence, move one to the top or write to the agent.
+4. Press **I need it** before you use the editor yourself, and **Give back** afterwards.
+
+The answer is an ordinary decision on an ordinary task, so everything else in this guide still applies. [Show work to a person](docs/looks.md) explains each part, what Shift checks before a picture reaches you and what an answer proves.
+
 ## Daily checks
 
 For an existing project, use the CLI and identity supplied by its administrator. In the tables below, append the command words to your CLI entry and supply `--project PATH`. Replace uppercase operands with real values. For example, from a source checkout, `brief --task ID` becomes `node bin/nomera-shift.mjs brief --task ID --project "PATH"`.
@@ -141,7 +157,7 @@ Each interval has a fixed journal boundary, `through`. Current lease observation
 
 ## Team workflow
 
-**Share a test stand.** Run `resource list` to see who is using it and why. Use [one take and one release](docs/agent-guide.md#reserve-a-shared-resource) for brief work. The next person has one minute by default to confirm. If the lease expires, inspect the previous use before confirming. A sleeping session gets no wakeup. An active or unknown task operation keeps custody until the original operation is reconciled. A reservation gives no machine access.
+**Share a test stand.** Run `resource list` to see who is using it and why. Use [one take and one release](docs/agent-guide.md#reserve-a-shared-resource) for brief work. The next person has one minute by default to confirm. Whoever misses it keeps the place, and the next one who is here goes on. A turn can be extended with one call, up to a limit everybody sees. If the lease expires, inspect the previous use before confirming. A sleeping session gets no wakeup. An active or unknown task operation keeps custody until the original operation is reconciled. A reservation gives no machine access.
 
 **Avoid overwriting a shared layout.** Have both editors [declare their paths](docs/agent-guide.md#declare-edits-before-changing-files) and branch before starting. Set `"fileClaims":{"nonMergeable":["**/*.layout"]}` in the project profile to require release or a coordinator's recorded exception. Other collisions produce a warning. Use `files list` for current claims, expired orphans and submitted sets. A submission protects its declared contents through the decision. Use `files compare` to see overlaps from the common base of two committed branches, including renamed files. Direct edits outside the tool become visible only in Git. Neither a warning nor a refusal changes Git or prevents a local edit.
 

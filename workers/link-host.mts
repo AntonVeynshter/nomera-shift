@@ -10,11 +10,12 @@ import { taskNotice, compact } from './directive-view.mjs'
 import { invoke } from './gateway.mjs'
 import { ordinary } from './directive-receipts.mjs'
 import { readBrief } from './memory-view.mjs'
-import { command, decode, fail, fits, line, maxInput, packet, project, uncertain, type Call } from './link-protocol.mjs'
+import { command, decode, fail, fits, isLook, line, maxPiece, packet, project, uncertain, type Call } from './link-protocol.mjs'
 
 const grant = z.strictObject({
   enabled: z.literal(true), project, root: z.string().refine(isAbsolute),
   sessionUuid: z.uuid().toLowerCase(), name: label, access: z.enum(['read', 'work']), notes: z.boolean().optional(),
+  look: z.boolean().optional(),
 })
 function permission(path: string) {
   check(isAbsolute(path), 'LINK_DISABLED')
@@ -118,9 +119,15 @@ export async function answer(path: string, frame: string) {
   let binding
   try { binding = permission(path) } catch { return fail('LINK_DISABLED') }
   let request
-  try { request = packet.parse(decode(frame)) } catch { return fail('LINK_INVALID_REQUEST') }
+  try {
+    request = packet.parse(decode(frame, maxPiece))
+    if (request.action !== 'picture') decode(frame)
+  } catch { return fail('LINK_INVALID_REQUEST') }
   const { root, project, name, sessionUuid, access } = binding
-  if (request.action === 'note' && !(binding.notes && access === 'work')) return fail('LINK_NOTES_DISABLED')
+  const look = isLook(request)
+  if (look && !binding.look) return fail('LINK_LOOKS_DISABLED', 'The owner of the project has to allow it on the host with "look": true.')
+  if (!look && request.client) return fail('LINK_INVALID_REQUEST')
+  if (!look && request.action === 'note' && !(binding.notes && access === 'work')) return fail('LINK_NOTES_DISABLED')
   if (request.project !== project) return fail('LINK_PROJECT_CHANGED')
   let p
   try {
@@ -129,6 +136,11 @@ export async function answer(path: string, frame: string) {
     if (p.projectId !== project || p.root !== root) return fail('LINK_PROJECT_CHANGED')
     if (!statSync(p.dbPath).isFile()) return fail('LINK_PROJECT_UNAVAILABLE')
   } catch { return fail('LINK_PROJECT_UNAVAILABLE') }
+  if (look) {
+    const { lookCall } = await import('./link-look.mjs')
+    const result = await lookCall(p, { name, sessionUuid }, access === 'work', request, createExecutionContext())
+    return request.action === 'picture' || fits(result) ? result : uncertain()
+  }
   try {
     const result = await run(p, { name, sessionUuid }, access === 'work', request)
     guard(result)
@@ -140,21 +152,23 @@ export async function answer(path: string, frame: string) {
   }
 }
 
-async function serve() {
-  const path = process.argv[2]
-  if (!path || process.argv.length !== 3 || process.env.SSH_ORIGINAL_COMMAND !== command)
-    return fail('LINK_DISABLED')
+async function serve(path?: string) {
+  if (!path || process.env.SSH_ORIGINAL_COMMAND !== command) return fail('LINK_DISABLED')
   const timer = setTimeout(() => process.stdin.destroy(new Error('Timeout')), 10000)
   try {
     const parts: Buffer[] = []
     let size = 0
     for await (const part of process.stdin) {
       size += part.length
-      if (size > maxInput) return fail('LINK_INVALID_REQUEST')
+      if (size > maxPiece) return fail('LINK_INVALID_REQUEST')
       parts.push(part)
     }
     const frame = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts))
     return await answer(path, frame)
   } finally { clearTimeout(timer) }
 }
-if (import.meta.main) process.stdout.write(line(await serve().catch(uncertain)))
+// The same entry for `link host GRANT`, so that a key line can name a launcher that stays the same after an update.
+export async function host(args: string[]) {
+  process.stdout.write(line(await serve(args.length === 1 ? args[0] : undefined).catch(uncertain)))
+}
+if (import.meta.main) await host(process.argv.slice(2))

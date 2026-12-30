@@ -37,6 +37,14 @@ export function expand(p, actor, line, context) {
             check(old?.result.ticket, 'NO_RESERVATION');
             return call('resource', 'release', { resource: old.input.resource, ticket: old.result.ticket, request });
         }
+        // Each stay has its own name, so a repeated line is a retry and never a second extension.
+        if (verb === 'stay') {
+            const was = db.prepare('SELECT value FROM meta WHERE key=?').get('shift.intent.' + 'q.' +
+                digest([actor.sessionUuid.toLowerCase(), 'take', id.parse(tail)]));
+            const old = was && JSON.parse(String(was.value));
+            check(old?.op === 'resource.take' && old.result.ticket, 'NO_RESERVATION');
+            return call('resource', 'renew', { resource: old.input.resource, ticket: old.result.ticket, request });
+        }
         const original = saved('edit', 'files.claim');
         if (verb === 'edit') {
             const [task, branch, ...paths] = tail.split(' ');

@@ -65,6 +65,8 @@ export function matches(e: Current, actor?: Caller, task?: Target, query: Query 
   const caller = (actor?.sessionUuid ?? task?.assignment?.holder?.sessionUuid)?.toLowerCase()
   switch (s.kind) {
     case 'project': return true
+    // Tasks do not know their place. The look tool gives these to whoever works there.
+    case 'place': return false
     case 'agent': return s.id === caller
     case 'group': return !!caller && s.agents.includes(caller)
     case 'role': return s.id === (task?.role ?? query.role)

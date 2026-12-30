@@ -4,8 +4,11 @@ import { check, guard, id, native, taskKey, type Actor, type Profile } from './c
 import { applicable, selectionSummary } from './directive-view.mjs'
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i).toLowerCase()
+// Ids of the rules a person made on the page. Only the page writes them.
+export const rulePrefix = 'person-rule-'
 export const scope = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('project') }),
+  z.strictObject({ kind: z.literal('place'), id: taskKey }),
   z.strictObject({ kind: z.literal('agent'), id: uuid }),
   z.strictObject({ kind: z.literal('group'), agents: z.array(uuid).min(1).max(512)
     .refine(ids => new Set(ids).size === ids.length) }),
@@ -113,5 +116,6 @@ export function directive(p: Profile, actor: Actor, action: string, value: unkno
   const data = z.record(z.string(), z.unknown()).parse(value)
   check(!Object.hasOwn(data, 'action'), 'INVALID_INPUT')
   const input = command.parse({ ...data, action })
+  check(!input.id.startsWith(rulePrefix), 'PERSON_ONLY')
   return native(p, store => store.recordDirective(input, actor), true, true)
 }

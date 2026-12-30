@@ -8,6 +8,11 @@ import { authorizeTaskOperation } from '../task-operations.mjs';
 import { z } from 'zod';
 export class Refusal extends Error {
 }
+// A refusal that already says in plain words what happened and what to do.
+export class Told extends Refusal {
+    say;
+    constructor(code, say) { super(code); this.say = say; }
+}
 export function check(value, reason) {
     if (!value)
         throw new Refusal(reason);

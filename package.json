@@ -1,6 +1,6 @@
 {
   "name": "nomera-shift",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "description": "Hand off local builds between AI sessions with task ownership, durable run IDs and verified results.",
   "license": "MIT",
@@ -68,9 +68,11 @@
     "docs/handoffs.md",
     "docs/hybrid.md",
     "docs/lifecycle.md",
+    "docs/looks.md",
     "docs/mcp-caller-mode.md",
     "docs/mcp-game-adapter.md",
     "docs/mcp-readonly.md",
+    "docs/media/look-page.svg",
     "docs/media/shift-bytes.svg",
     "docs/media/shift-context.svg",
     "docs/media/shift-handoff.cast",
@@ -79,6 +81,8 @@
     "docs/project-owner-setup.md",
     "docs/quick-notes.md",
     "docs/roles-bootstrap.md",
+    "docs/second-computer.md",
+    "docs/setup.md",
     "docs/source-find.md",
     "docs/source-list.md",
     "docs/source-only-profile.md",
@@ -122,5 +126,5 @@
     "task-management",
     "handoff"
   ],
-  "sourceCommitSha256": "eb776a40d57bb305c906bb5efe23d410d856736ad49ab1ba3a86ce222283ccad"
+  "sourceCommitSha256": "3b5f8219143aafd1117bb16eebdd00d3317388fb8f03e12313722b69300767d1"
 }

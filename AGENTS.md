@@ -43,6 +43,18 @@ Keep the same project, caller and filters across pages. Follow returned values e
 
 On a stale snapshot restart the read. For interrupted changes use the last complete point. See [change tracking](docs/agent-guide.md#check-changes-and-diagnose-a-delay).
 
+## Show work to the person
+
+If your client has the tool `shift_look`, or the project uses `look` on the CLI, a person follows the work on a page and answers there.
+
+1. `next` gives you a task, or work that was sent back. Read the person's words, the `marks` with their places and the `rules`. Open `picture`: it is your picture with the marks drawn in.
+2. Take pictures before and after from the same place, once the scene and its shaders have finished loading. Take the second one after your last change. Then `submit` with `place` and `build`, and continue with other work.
+3. If nobody can see the change, such as a sound or speed, pass `unseen` and say how to notice it.
+4. A refusal says what is wrong with the picture. Take a new one instead of repeating the call. `personAlsoReads` tells you what the person sees next to your pictures.
+5. Only the person accepts, and only the person makes or deletes rules. Never report work as accepted because you checked it.
+
+[Show work to a person](docs/looks.md#for-agents) lists every action and field.
+
 ## Finish or hand off
 
 Read each open question and its details. `task question-read ID QUESTION_ID` acknowledges it and leaves it open. Once you have an authorized answer, record it and its source with `task question-resolve ID QUESTION_ID --text "ANSWER"`. Never resolve a question just to unblock completion.

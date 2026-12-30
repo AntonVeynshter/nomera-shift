@@ -20,6 +20,7 @@ export function holders(db: DatabaseSync, tick: () => void) {
 export function addresses(scope: Scope, session: string, work: Holder[]) {
   switch (scope.kind) {
     case 'project': return true
+    case 'place': return false
     case 'agent': return scope.id === session
     case 'group': return scope.agents.includes(session)
     default: return work.some(row => row.sessionUuid === session && row[scope.kind] === scope.id)

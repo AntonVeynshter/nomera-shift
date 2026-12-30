@@ -122,6 +122,7 @@ Use identical names for the same equipment across the project. Separate hosts ca
     "names": ["preview:build", "test:stand"],
     "leaseMs": 3600000,
     "offerMs": 60000,
+    "maxMs": 10800000,
     "priority": [
       { "session": "11111111-1111-4111-8111-111111111111", "reason": "Scheduled release" }
     ]
@@ -129,11 +130,11 @@ Use identical names for the same equipment across the project. Separate hosts ca
 }
 ```
 
-Names also appear on first use. Task integration uses the existing portable task IDs for resources. The short lease may be 1 ms to one day and the offer 1 ms to one hour. Posted priority reasons remain on the entry. A new priority never displaces a current offer. Keep one version across all writers. Drain and inspect the queue before downgrading. Back up the entire SQLite project because logical task exports omit reservation and request keys.
+Names also appear on first use. Task integration uses the existing portable task IDs for resources. The short lease may be 1 ms to one day and the offer 1 ms to one hour. `maxMs` limits one turn with all its renewals, up to seven days. Without it the limit is three leases. Posted priority reasons remain on the entry. A new priority never displaces a current offer. Keep one version across all writers. Drain and inspect the queue before downgrading. Back up the entire SQLite project because logical task exports omit reservation and request keys.
 
 ## Connect an MCP client
 
-Use a client that supports a local **stdio** server. Supply the executable and arguments as separate values. Configure the client on the machine that can access both paths. The following is one server entry. Adapt the enclosing configuration to the client and replace all example paths.
+For Claude Code or Codex on one computer, `connect` writes this configuration and takes it back with `--undo`. See [Connect your agents](docs/looks.md#connect-your-agents). For everything else use a client that supports a local **stdio** server. Supply the executable and arguments as separate values. Configure the client on the machine that can access both paths. The following is one server entry. Adapt the enclosing configuration to the client and replace all example paths.
 
 ```json
 {
@@ -159,7 +160,7 @@ If the client shows only observational tools, check the selected entry, both fla
 
 ### Desktop Commander
 
-Use the [direct CLI command](README.md#desktop-commander) from the installed package. For the optional launcher, use a stable POSIX executable or a managed Shift release selector. Keep the launcher outside replaceable release directories.
+Use the [direct CLI command](docs/setup.md#desktop-commander) from the installed package. For the optional launcher, use a stable POSIX executable or a managed Shift release selector. Keep the launcher outside replaceable release directories.
 
 Select the intended device in `start_process`, pass the caller's own UUID and name, then run `task list --limit 1` to check the project. If a PID is returned, collect the remaining output using `read_process_output` on that device. A lost transport reply requires checking the original request and card. Preserve the PID and operation ID separately.
 
@@ -255,6 +256,8 @@ database when changing versions. Older clients ignore the new metadata.
 
 ## Connect another client to one project
 
+For a shared page, [One page for two computers](docs/second-computer.md) is the short way: `link allow NAME` writes the grant and prints the key line, `link off NAME` ends it. The steps below are the same by hand.
+
 Leave links disabled unless a trusted restricted SSH channel already exists.
 Use local operation if key restrictions cannot be enforced. The link opens no
 listener and stores no credentials. Keep the database on the host.
@@ -290,6 +293,11 @@ restrict,command="/usr/bin/node /opt/shift/src/workers/link-host.mjs /etc/shift/
 5. Set `enabled` to true with read access. Verify the expected project and
    session using `link work example brief --input '{"me":true}'` on the client.
    Only then change `access` to `work` to allow claim, arrival and reports.
+   `"notes":true` admits short notes. `"look":true` admits `next`, `submit` with
+   pictures, `note`, `turn`, the line for shared things and the client hooks.
+   Accepting, returning and rules have no operation on the link. With `look`
+   several client sessions may share one key. Each becomes its own worker under
+   the grant and never one that exists on the host.
    Read access includes project briefs and directives and may produce normal
    presentation metadata. See [client instructions](docs/agent-guide.md#work-on-the-owners-project).
 6. To revoke, disable the grant and withdraw the key. Check any call already

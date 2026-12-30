@@ -156,7 +156,9 @@ function complete(m, s) {
     return s && !('relay' in m) && m.id === s.id && m.version === s.version && m.seq === s.seq &&
         m.status === s.status && s.text === (m.action === 'revoke' ? m.reason : m.text);
 }
-function remember(db, now, actor, items) {
+export const delivered = (db, actor, item) => !!get(db, mark(item, actor.sessionUuid.toLowerCase()));
+export function remember(db, now, caller, items) {
+    const actor = { sessionUuid: caller.sessionUuid.toLowerCase(), name: caller.name };
     const put = db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)');
     for (const item of items)
         put.run(mark(item, actor.sessionUuid), JSON.stringify({ ...ref(item), ...actor, seenAt: iso(now) }));

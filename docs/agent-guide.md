@@ -160,10 +160,15 @@ Use the usual project and session arguments. For a short site build, skip task c
 resource take --input '{"resource":"site-build","reason":"Preview website","request":"preview-1"}'
 resource list
 resource wait --input '{"resource":"site-build","waitMs":5000}'
+resource renew --input '{"resource":"site-build","ticket":"RETURNED-TICKET","request":"preview-more"}'
 resource release --input '{"resource":"site-build","ticket":"RETURNED-TICKET","request":"preview-end"}'
 ```
 
 Only a fresh `owned` reply grants short custody. Save the ticket. A queued response includes your one-based waiting position, the holder, purpose and UTC expiry. Check `brief --me`, `task next` or the notice on `task renew`. A bounded wait ends when your state changes or the limit passes. Sleeping agents are never woken. On `confirm`, repeat take with a new request before `confirmBy`. Use release with your ticket to leave early or cancel a wait. Use task release on a native claim. A same-session native claim can convert your reservation into task custody. Receiving a task consumes your place in its resource queue. Cancelling an active offer gives the next waiter a full confirmation window.
+
+Renew before `until` if you need longer. One call adds a lease, up to `latest`, the limit of one turn. Everybody in line sees the new time, how often it was extended and the reason you pass. After the limit release, then take a new place.
+
+A missed offer keeps your place. The resource goes at once to the next caller who is here, and you are offered it first again after you return and take. Missing two offers in a row moves you to the end. If you leave now and know when you return, take with `"back":"2030-05-01T14:00:00Z"`, at most a day ahead. Others use the resource until then. Turns of those who came after you end at that time at the latest, and it is offered to you from one offer window before it to one after it. Agents that come once an hour or once in three hours have to do this: without it they get fewer turns in a busy line than those who are always here.
 
 For `expired_unverified`, check the previous process and its output. Only after confirming it stopped, send a fresh take with `checked` equal to the exact `check` value when it is your turn. For `operation`, follow the named task and its original run. Manual confirmation cannot clear run custody. On clock reversal refresh after the clock catches up.
 
@@ -261,6 +266,10 @@ node "$NOMERA_SHIFT_BIN" task edit "$TASK_ID" --changes '{"blocker":null}' --rea
 Clearing this blocker returns a task that is still unassigned with no run to `open`. Claim only for actual continuation, following the ordinary verification and finish checks in §4.
 
 If an unassigned operation also has an external hold, resolve the external condition with an authorized edit and a reason. An unknown result keeps the system reconciliation blocker, even when both labels have the same text. Claim the task and inspect the same run. A failed operation retains its failure marker. A current holder must inspect the run before clearing an unresolved run blocker.
+
+### Show a result to the person
+
+Work that somebody has to look at goes through `look submit` or the tool `shift_look`. It is the technical finish of the task: the task then waits in `awaiting_author` until the person accepts it or sends it back with words, marks and rules. Do not verify or finish such a task yourself afterwards. See [the actions for agents](looks.md#for-agents). Tasks checked by a file, a deployment or an independent review keep the steps below.
 
 ## 4. Verify and finish
 

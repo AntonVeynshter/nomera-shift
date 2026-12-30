@@ -92,6 +92,11 @@ export interface Store {
   close(): void
 }
 export class Refusal extends Error {}
+// A refusal that already says in plain words what happened and what to do.
+export class Told extends Refusal {
+  readonly say: string
+  constructor(code: string, say: string) { super(code); this.say = say }
+}
 export function check(value: unknown, reason: string): asserts value {
   if (!value) throw new Refusal(reason)
 }

@@ -2569,6 +2569,8 @@ function createStore(options = {}, snapshotOnly = false) {
         task.lastConfirmed = { action: 'technical_acceptance', factualAt: iso(t), observedAt: null,
           recordedAt: iso(t), evidence: task.evidence, runId: task.run?.runId ?? null, by: copy(c.actor) };
         task.authorAcceptance = null;
+        // A shown result always waits for the person, also when the task was created without that condition.
+        if (data.awaitAuthor === true) task.acceptance.requiresAuthorAcceptance = true;
         task.state = task.acceptance.requiresAuthorAcceptance ? 'awaiting_author' : 'completed';
         task.nextAction = task.acceptance.requiresAuthorAcceptance ? 'Obtain acceptance from the requirement owner.' : '';
         return { task, action: 'technical_acceptance', details: {
@@ -2605,7 +2607,8 @@ function createStore(options = {}, snapshotOnly = false) {
           }
           task.assignmentGeneration = nextGeneration;
           task.assignment = null;
-          task.nextAction = 'Address the requirement owner feedback and repeat technical verification.';
+          task.nextAction = data.nextAction === undefined ? 'Address the requirement owner feedback and repeat technical verification.'
+            : text(data.nextAction, 'nextAction');
         } else task.nextAction = '';
         // Acceptance can omit assignment conditions; rejection can advance them.
         // Keep the request's actual pair, not the ownership resulting from it.
