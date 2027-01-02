@@ -4,15 +4,20 @@ import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, rea
 import { join } from 'node:path'
 import { z } from 'zod'
 import { react, worker } from './client.mjs'
-import { check, digest, guard, integer, label, reason, sha, Told, type Actor, type Profile } from './core.mjs'
+import { check, digest, guard, integer, label, reason, sha, Told, type Actor, type DB, type Profile } from './core.mjs'
 import { coordinate } from './coordination.mjs'
 import { invoke } from './gateway.mjs'
 import { fits, markedName, piece, type Call, type Caller } from './link-protocol.mjs'
-import { turn } from './look-agent.mjs'
+import { reportActivity, turn } from './look-agent.mjs'
+import { suggest } from './look-suggest.mjs'
+import { origin, remoteImage } from './look-origin.mjs'
+import { captureFor } from './look-capture-store.mjs'
 import { refusal } from './look-help.mjs'
+import { endState } from './look-notices.mjs'
 import { meta, put } from './look-key.mjs'
 import { folder, limit, read, store, type Made } from './look-media.mjs'
-import { cards, clip, next, note, submit } from './look.mjs'
+import { variantName } from './look-variants.mjs'
+import { cards, clip, next, note, parseSubmission, submit } from './look.mjs'
 import { things } from './look-turns.mjs'
 
 // Every session on the other computer is a worker of its own, derived from the grant. It cannot name one that exists here.
@@ -29,10 +34,23 @@ const part = z.union([
 const arriving = (p: Profile, grant: Actor, id: string) => join(folder(p, true), 'incoming', sha(grant.sessionUuid.toLowerCase()).slice(0, 16) + '-' + id)
 
 // Pieces go to their own position in one file, so a repeated piece changes nothing. The digest decides at the end.
-function picture(p: Profile, grant: Actor, work: boolean, raw: unknown, ctx: object) {
+function picture(p: Profile, grant: Actor, me: Actor, work: boolean, raw: unknown, ctx: object) {
   const a = part.parse(raw)
   if ('get' in a) {
-    const item = coordinate(p, false, ctx, db => cards(db).map(c => c.answer?.marked).find(m => m?.file === a.get))
+    const item = coordinate(p, false, ctx, db => {
+      const mine = me.sessionUuid.toLowerCase()
+      const reply = cards(db).find(c => c.by.sessionUuid.toLowerCase() === mine && c.answer?.marked?.file === a.get)
+      if (reply) return reply.answer?.marked
+      for (const row of db.prepare("SELECT metadata_json AS j FROM task_meta WHERE state='in_progress'").iterate()) {
+        const task = JSON.parse(String(row.j)) as { id: string; assignment?: { holder: Actor } }
+        if (task.assignment?.holder.sessionUuid.toLowerCase() !== mine) continue
+        const ref = captureFor(db, task.id)
+        const from = origin(db, task.id)
+        const image = [ref?.picture, ref?.marked, from?.before, from?.after, from?.marked, ...(from?.versions ?? []).map(v => v.media)]
+          .find(m => remoteImage(m) === a.get)
+        if (image) return image
+      }
+    })
     check(item, 'PICTURE_NOT_FOUND')
     const whole = read(p, item)
     return { ok: true, sha256: item.digest, bytes: whole.length, offset: a.offset, data: whole.subarray(a.offset, a.offset + piece).toString('base64') }
@@ -66,9 +84,21 @@ function picture(p: Profile, grant: Actor, work: boolean, raw: unknown, ctx: obj
 // The other clock may be wrong. Only ages travel, so times are always those of this computer.
 const age = integer(1e13)
 const sent = z.strictObject({ sha256: hex, saved: age, touched: age })
-const arrival = z.looseObject({ before: sent.optional(), after: sent.optional(), edits: z.array(z.strictObject({ name: label, ago: age, times: z.array(age).max(12).optional() })).max(20).default([]) })
-function handed(p: Profile, grant: Actor, me: Actor, raw: unknown, ctx: object) {
-  const { before, after, edits, ...rest } = arrival.parse(raw), at = Date.now()
+const arrival = z.looseObject({
+  before: sent.optional(), after: sent.optional(),
+  variants: z.array(z.strictObject({ name: variantName, media: sent })).min(2).max(4).optional(),
+  edits: z.array(z.strictObject({ name: label, ago: age, times: z.array(age).max(12).optional() })).max(20).default([]),
+})
+type Arrival = z.infer<typeof arrival>
+// Retries may have newer ages. The chosen files, their names and their order must be the same.
+function submissionPrint({ before, after, variants, edits, ...rest }: Arrival) {
+  const fields = ['submit', rest, before?.sha256, after?.sha256]
+  return digest(variants ? [...fields, variants.map(v => [v.name, v.media.sha256])] : fields)
+}
+function handed(p: Profile, grant: Actor, me: Actor, raw: Arrival, ctx: object, onCreate: (db: DB) => void) {
+  const { before, after, variants, edits, ...rest } = raw, at = Date.now()
+  const input = parseSubmission({ ...rest, ...(before && { before: 'sent' }), ...(after && { after: 'sent' }),
+    ...(variants && { variants: variants.map(v => ({ name: v.name, file: 'sent' })) }) })
   const take = (s?: z.infer<typeof sent>) => {
     if (!s) return
     const file = [join(folder(p, true), s.sha256), arriving(p, grant, s.sha256)].find(f => existsSync(f))
@@ -77,36 +107,69 @@ function handed(p: Profile, grant: Actor, me: Actor, raw: unknown, ctx: object) 
     check(sha(whole) === s.sha256, 'PICTURE_NOT_SENT')
     return { ...store(p, whole), made }
   }
-  const pictures = { before: take(before), after: take(after) }
-  const reply = submit(p, me, { ...rest, ...(before && { before: 'sent' }), ...(after && { after: 'sent' }) }, ctx, undefined,
-    { ...pictures, edits: edits.map(e => ({ path: e.name, at: at - e.ago, times: e.times?.map(t => at - t) })).sort((x, y) => y.at - x.at), room: 1000 })
-  for (const s of [before, after]) if (s) rmSync(arriving(p, grant, s.sha256), { force: true })
+  const reply = submit(p, me, input, ctx, undefined, {
+    onCreate, before: take(before), after: take(after), variants: variants?.map(v => ({ name: v.name, media: take(v.media)! })),
+    edits: edits.map(e => ({ path: e.name, at: at - e.ago, times: e.times?.map(t => at - t) })).sort((x, y) => y.at - x.at), room: 1000,
+  })
+  for (const s of [before, after, ...(variants ?? []).map(v => v.media)]) if (s) rmSync(arriving(p, grant, s.sha256), { force: true })
   return reply
 }
 
+// A retry still acknowledges the original request. An assignment can have
+// ended while the first reply was in transit. Never reissue its instructions.
+function replay(db: DB, reply: object, through?: number) {
+  const saved = reply as { task?: string; person?: { task: string }[]; say?: { hookSpecificOutput?: { hookEventName: string }; reason?: string } }
+  if (saved.task) {
+    const state = endState(db, saved.task)
+    if (state) return { task: saved.task, state, next: 'Stop work on this task. Read answers for the current decisions.' }
+  }
+  if (saved.say && db.prepare("SELECT 1 FROM events WHERE seq>? AND operation='cancel' LIMIT 1").get(through ?? 0)) {
+    // Hooks combine several tasks in one sentence. Keep their messages in
+    // answers and ask the client to read the current view before proceeding.
+    const text = 'Work was closed while this update was in transit. Read answers, then ask for next.'
+    const header = saved.say.hookSpecificOutput
+    return { say: header ? { hookSpecificOutput: { ...header, additionalContext: text } } : { reason: text } }
+  }
+  return saved.person ? { ...reply, person: saved.person.filter(m => !endState(db, m.task)) } : reply
+}
+
 // A lost reply is asked for again with the same request. It must not take a second message, note or turn.
-type Kept = { at: number; print: string; reply?: object; refused?: { code: string; say: string } }
-function once(p: Profile, me: Actor, request: string, print: string, ctx: object, run: () => object) {
+type Kept = { at: number; through?: number; print: string; stage?: 'created' | 'interrupted'; reply?: object; refused?: { code: string; say: string } }
+function once(p: Profile, me: Actor, request: string, print: string, ctx: object, run: (onCreate: (db: DB) => void) => object) {
   const prefix = 'shift.link.done.', key = prefix + sha(me.sessionUuid + ' ' + request)
+  let through = 0
   const old = coordinate(p, true, ctx, (db, now) => {
     const kept = meta<Kept>(db, key)
     if (kept) {
       check(kept.print === print, 'REQUEST_CONFLICT')
-      if (kept.reply) return kept.reply
+      if (kept.reply) return replay(db, kept.reply, kept.through)
       // Rules are shown once too. If that reply was lost, it comes again instead of letting the work pass unread.
       if (kept.refused && now - kept.at < 60000) throw new Told(kept.refused.code, kept.refused.say)
-      if (!kept.refused)      check(now - kept.at > 30000, 'STILL_RUNNING')
+      if (!kept.refused && kept.stage !== 'interrupted') check(now - kept.at > 30000, 'STILL_RUNNING')
     } else db.prepare("DELETE FROM meta WHERE key>=? AND key<? AND json_extract(value,'$.at')<?").run(prefix, 'shift.link.done/', now - day)
-    put(db, key, { at: now, print })
+    through = Number(db.prepare('SELECT max(seq) AS n FROM events').get()?.n ?? 0)
+    put(db, key, { at: now, print, ...(kept?.stage && { stage: 'created' }) })
   })
   if (old) return { ...old, replayed: true }
+  // Creating the native task commits the request too, even if a later claim
+  // or finish rolls back. Keep the original file and label checks for retries.
+  const onCreate = (db: DB) => {
+    const current = meta<Kept>(db, key)
+    check(current?.print === print && !current.reply, 'REQUEST_CONFLICT')
+    put(db, key, { ...current, stage: 'created' })
+  }
   let reply: object
-  try { reply = run() } catch (e) {
+  try { reply = run(onCreate) } catch (e) {
     const once = e instanceof Told && e.message === 'RULES_FIRST' ? { code: e.message, say: e.say } : undefined
-    coordinate(p, true, ctx, (db, now) => { if (once) put(db, key, { at: now, print, refused: once }); else db.prepare('DELETE FROM meta WHERE key=?').run(key) })
+    coordinate(p, true, ctx, (db, now) => {
+      const current = meta<Kept>(db, key)
+      if (!current || current.reply || current.print !== print) return
+      if (current.stage || once) put(db, key, { at: now, print, refused: once, ...(current.stage && { stage: 'interrupted' }) })
+      else db.prepare('DELETE FROM meta WHERE key=?').run(key)
+    })
     throw e
   }
-  coordinate(p, true, ctx, (db, now) => put(db, key, { at: now, print, reply }))
+  coordinate(p, true, ctx, (db, now) => put(db, key, { at: now, print, reply, ...('say' in reply && { through }) }))
   return reply
 }
 
@@ -140,14 +203,14 @@ const room = 1300
 export async function lookCall(p: Profile, grant: Actor, work: boolean, { action, input, client }: Call, ctx: object): Promise<{ ok: boolean } & Record<string, unknown>> {
   const me = client ? under(grant, client) : grant
   try {
-    if (action === 'picture') return picture(p, grant, work, input, ctx)
+    if (action === 'picture') return picture(p, grant, me, work, input, ctx)
     guard(input)
     if (action === 'about') {
       const shared = things(p), all = { ok: true, project: p.projectId, name: grant.name, access: work ? 'work' : 'read', shared }
       return fits(all) ? all : { ...all, shared: [], unlisted: shared.map(t => t.name).slice(0, 10) }
     }
     const { offset, snapshot, ...body } = input
-    if (action === 'list' || action === 'show' || action === 'rules')
+    if (action === 'list' || action === 'show' || action === 'rules' || action === 'answers')
       return await invoke(p, me, 'look', { action, input: JSON.stringify(body), offset, snapshot }, fits, true, ctx, 'link') as { ok: boolean }
     if (action === 'queue') return await invoke(p, me, 'resource', { action: 'list', input: JSON.stringify(body), offset, snapshot }, fits, true, ctx, 'link') as { ok: boolean }
     check(work, 'LINK_READ_ONLY')
@@ -160,11 +223,11 @@ export async function lookCall(p: Profile, grant: Actor, work: boolean, { action
     }
     // Asking for a thing twice changes nothing, and it happens at every command. No record is needed.
     if (at?.event === 'PreToolUse') return { ok: true, ...answerNow() }
-    const { before, after, edits, ...rest } = data as { before?: { sha256?: string }; after?: { sha256?: string }; edits?: unknown }
-    const print = digest(action === 'submit' ? [action, rest, before?.sha256, after?.sha256] : [action, data])
-    const reply = once(p, me, key, print, ctx, () => {
+    const incoming = action === 'submit' ? arrival.parse(data) : undefined
+    const print = incoming ? submissionPrint(incoming) : digest([action, data])
+    const reply = once(p, me, key, print, ctx, onCreate => {
       if (action === 'next') return next(p, me, data, ctx, room)
-      if (action === 'submit') return handed(p, grant, me, data, ctx)
+      if (incoming) return handed(p, grant, me, incoming, ctx, onCreate)
       if (action === 'note') {
         const own = sha(me.sessionUuid + ' ' + key).slice(0, 32)
         try { return note(p, me, data, ctx, own, room) } catch (e) {
@@ -173,6 +236,8 @@ export async function lookCall(p: Profile, grant: Actor, work: boolean, { action
           return { task: (data as { task?: string }).task, saved: 'already' }
         }
       }
+      if (action === 'suggest') return suggest(p, me, data, ctx)
+      if (action === 'doing') return reportActivity(p, me, data, ctx, true)
       if (action === 'turn') return turn(p, me, data, ctx)
       check(at, 'INVALID_INPUT')
       return answerNow()

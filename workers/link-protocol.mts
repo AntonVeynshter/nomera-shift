@@ -3,7 +3,7 @@ import { z } from 'zod'
 // Both entry points send exactly one versioned operation to a fixed host.
 const tasks = ['brief', 'claim', 'report', 'arrive', 'directives', 'inbox', 'relay', 'respond', 'note'] as const
 // What a shared page needs. Accepting, returning and rules are not here, so no request can name them.
-export const lookOperations = ['next', 'submit', 'list', 'show', 'turn', 'rules', 'take', 'renew', 'release', 'queue'] as const
+export const lookOperations = ['next', 'submit', 'list', 'show', 'turn', 'rules', 'send', 'answers', 'doing', 'suggest', 'take', 'renew', 'release', 'queue'] as const
 // Used by the client program itself: pieces of pictures, client hooks and a first check of the link.
 const inner = ['picture', 'event', 'about'] as const
 export const operation = z.enum([...tasks, ...lookOperations, ...inner])

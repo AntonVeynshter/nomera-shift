@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { observeNext } from './workers/pickup.mjs';
+import { decisionGuard } from './workers/look-access.mjs';
 import { inactive, recentFirst } from './workers/freshness.mjs';
 import { overview, stopped, taskNotice } from './workers/directive-view.mjs';
 import { withQueue } from './workers/queue-state.mjs';
@@ -200,6 +201,7 @@ function createStore(options = {}, snapshotOnly = false) {
   // Observe the discriminator before destructuring can touch task/helper options.
   if (options?.kind === 'source-only') fail('SOURCE_ONLY_OPERATION_REFUSED',
     'The selected source-only profile supports source operations and diagnostics only.');
+  const restoreWaiting = options.personDecision === true && options.restoreWaiting === true;
   const { dbPath, projectId, adapter = 'sqlite', now = Date.now, leaseMs = 3600000,
     authorize, verifyEvidence, verifyInspection, verifyLaunch, inspectReviewEvidence, rolePolicies, initialize = false,
     operationContext, deadlineMs, readOnly = false, rolePolicyAuthority = {}, projectOwnerBootstrap, cleanupDetails, writeAdmission } = options;
@@ -1550,7 +1552,7 @@ function createStore(options = {}, snapshotOnly = false) {
         expectedPolicyRevision: activeView.rolePolicy.header?.revision ?? null,
         target: { id: task.id, expectedNativeRevision: before ? activeView.tasks.get(before.id).nativeRevision : null, task },
         readGuards: [...activeView.readGuards].map(([id, nativeRevision]) => ({ id, nativeRevision })),
-        resourceChanges, event, ...(options.sessionCommit && { sessionCommit: options.sessionCommit }),
+        resourceChanges, event, ...decisionGuard(operation, actor.sessionUuid, options, fail),
         receipt: { requestId, digest, operation, at: iso(t), requestCanonical, result: response },
         ...((['transfer', 'wait', 'resume', 'finish', 'launch', 'renew', 'bind_resource'].includes(operation) ||
           (operation === 'handoff' && details.holderAction) ||
@@ -2056,12 +2058,18 @@ function createStore(options = {}, snapshotOnly = false) {
         task.assignment = null;
         task.assignmentGeneration = generation;
         task.cancellation = null;
-        delete task.currentTechnicalReview;
-        task.lastVerified = null;
-        task.evidence = null;
-        task.authorAcceptance = null;
-        if (task.lastConfirmed?.action === 'technical_acceptance') task.lastConfirmed = null;
-        task.state = 'open';
+        // The page can bring back the same unanswered submission. Preserve its
+        // original verification without reviving an assignment or a run.
+        if (restoreWaiting && previousCancellation && task.lastVerified && task.acceptance.requiresAuthorAcceptance) {
+          task.state = 'awaiting_author';
+        } else {
+          delete task.currentTechnicalReview;
+          task.lastVerified = null;
+          task.evidence = null;
+          task.authorAcceptance = null;
+          if (task.lastConfirmed?.action === 'technical_acceptance') task.lastConfirmed = null;
+          task.state = 'open';
+        }
         task.nextAction = suppliedNextAction ? data.nextAction : retainRun
           ? 'Reconcile the existing operation before another start.'
           : 'Address the reopening reason before continuing this task.';

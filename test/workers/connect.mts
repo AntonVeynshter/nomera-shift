@@ -209,6 +209,28 @@ test('what the user took out or deleted stays out, and a settings file never end
   }
 })
 
+test('an own server that took the name of Shift stays, and own fields of the entry survive connect', t => {
+  const { root } = folder(t), at = join(root, '.mcp.json'), read = () => JSON.parse(readFileSync(at, 'utf8')).mcpServers
+  assert.equal(run(root, 'connect', '--claude', '--yes').status, 0)
+  const v = read()
+  writeFileSync(at, JSON.stringify({ mcpServers: { shift: { ...v.shift, args: v.shift.args.map((a: string) => a.replace('nomera-shift.mjs', 'older.mjs')), env: { MINE: '1' } } } }))
+  assert.equal(run(root, 'connect', '--claude', '--yes').status, 0)
+  assert.deepEqual(read(), { shift: { ...v.shift, env: { MINE: '1' } } })
+  for (const args of [undefined, ['serve'], ['main.py', 'client', 'mcp'], ['main.py', 'client', 'mcp', '--stdio'], ['main.py', 'client', 'mcp', 'claude', '--port', '1', '2']]) {
+    writeFileSync(at, JSON.stringify({ mcpServers: { shift: { command: 'mine', args } } }))
+    assert.match(run(root, 'connect', '--claude', '--yes').stderr, /already set/, String(args))
+  }
+  const mine = { command: 'python3', args: ['main.py', 'client', 'mcp', '--stdio'], env: { EXAMPLE: 'keep' } }
+  for (const servers of [{ shift: mine }, { shift: mine, other: { command: 'x' } }]) {
+    rmSync(at)
+    rmSync(join(root, '.nomera-shift'), { recursive: true })
+    assert.equal(run(root, 'connect', '--claude', '--yes').status, 0)
+    writeFileSync(at, JSON.stringify({ mcpServers: servers }))
+    assert.equal(run(root, 'connect', '--undo', '--yes').status, 0)
+    assert.deepEqual(read(), servers)
+  }
+})
+
 test('own shared things in the profile survive connect, connect again and --undo', t => {
   const { root } = folder(t), at = join(root, '.nomera-shift', 'profile.json'), thing = (name: string, word = name) => ({ name, tools: [], commands: ['^' + word] })
   const read = () => JSON.parse(readFileSync(at, 'utf8')), names = () => (read().look?.shared ?? []).map((x: any) => x.name)
@@ -262,12 +284,13 @@ test('only starting an editor counts as using it', () => {
     'cd game && godot --headless --export-release', 'godot4 .', 'nohup /opt/blender/blender -b scene.blend &', 'DISPLAY=:1 blender', './Engine/Build/BatchFiles/RunUAT.sh BuildCookRun', 'open -a Unity',
     'Start-Process UnrealEditor -ArgumentList Game.uproject', 'Start-Process -FilePath "C:\\Program Files\\Epic Games\\UE_5.6\\Engine\\Binaries\\Win64\\UnrealEditor.exe"', 'cmd /c "godot ."', 'cmd.exe /c start "" godot', 'bash -c "godot --headless"',
     'timeout 600 godot --headless', 'timeout 10m blender -b x.blend', 'powershell -NoProfile -Command "& \'C:\\Unity\\Unity.exe\' -quit"',
-    'Start-Process -WindowStyle Hidden -FilePath "C:\\UE\\UnrealEditor.exe"', '$p = Start-Process -FilePath "C:\\UE\\UnrealEditor.exe" -PassThru', 'timeout --signal=KILL 60 godot', '/bin/bash -c "godot"', 'bash -lc "cd game && godot"']
-  const not = ['grep -rn godot docs', 'ls Unity/Assets', 'cat unity.log', 'git commit -m "Update the Unity scene"', 'echo blender', 'npm run build', 'rg UnrealEditor', 'cd /games/godot/demo', 'python tools/unity_report.py', 'timeout 5 ls godot', 'bash -c "ls godot"', 'cmd /c dir Unity', 'Start-Process notepad unity.log', 'sh build.sh godot', 'bash unity_report.sh', 'sh godot-notes.sh', 'bash -x unity_report.sh', '-- Unity scene']
+    'Start-Process -WindowStyle Hidden -FilePath "C:\\UE\\UnrealEditor.exe"', '$p = Start-Process -FilePath "C:\\UE\\UnrealEditor.exe" -PassThru', 'timeout --signal=KILL 60 godot', '/bin/bash -c "godot"', 'bash -lc "cd game && godot"',
+    'nice -n 10 godot', 'gtimeout 60 godot', '/usr/bin/timeout 60 /opt/godot/godot', 'C:\\Windows\\System32\\cmd.exe /c godot', 'start /wait godot', 'Start-Process -Verb RunAs godot']
+  const not = ['grep -rn godot docs', 'ls Unity/Assets', 'cat unity.log', 'git commit -m "Update the Unity scene"', 'echo blender', 'npm run build', 'rg UnrealEditor', 'cd /games/godot/demo', 'python tools/unity_report.py', 'timeout 5 ls godot', 'bash -c "ls godot"', 'cmd /c dir Unity', 'Start-Process notepad unity.log', 'sh build.sh godot', 'bash unity_report.sh', 'sh godot-notes.sh', 'bash -x unity_report.sh', '-- Unity scene', 'Start-Process -WorkingDirectory C:\\Unity notepad', 'nice ls godot']
   for (const command of uses) assert.ok(sharedThing(p, 'Bash', { command }), command)
   for (const command of not) assert.ok(!sharedThing(p, 'Bash', { command }), command)
   // A long command must not hold up the client.
-  for (const part of ['\n', '-WindowStyle ', '-c ', 'bash -c ', '$a = ', '--a=b ']) {
+  for (const part of ['\n', '-WindowStyle ', '-c ', 'bash -c ', '$a = ', '--a=b ', '-Verb start ', '-WindowStyle 60 ', '-WorkingDirectory open ', '-Verb "" ', '/a ', 'cmd /c ', '/sh ', 'a/']) {
     const from = performance.now()
     sharedThing(p, 'Bash', { command: 'bash ' + part.repeat(20000) })
     assert.ok(performance.now() - from < 2000, JSON.stringify(part) + ' ' + (performance.now() - from))

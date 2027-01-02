@@ -1,16 +1,18 @@
 // The other end of the link: the tool and the hooks on a computer that has no project of its own.
 // Everything the person and the agents rely on is stored on the host. Here is only what makes repeating safe.
+import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { sharedThing, signedCall, unsure, type Client, type Event, type Runner } from './client.mjs'
-import { check, digest, reason, sha, Told, type Profile } from './core.mjs'
+import { check, digest, id, reason, sha, Told, type Profile } from './core.mjs'
 import { markedName, piece, type Reply } from './link-protocol.mjs'
 import type { Link } from './look-cli.mjs'
 import { hint, refusal } from './look-help.mjs'
 import { editedPaths, happened, latestEdits, visibleEdits, type Edit } from './look-honest.mjs'
 import { kind, limit, load, locate, mediaType } from './look-media.mjs'
+import { parseSubmission } from './look.mjs'
 import { connect, ssh, type Exchange } from './project-link.mjs'
 
 export type Ask = (args: unknown) => Promise<Reply>
@@ -26,9 +28,9 @@ async function patient(ask: Ask, args: object, tries = 3) {
   return r
 }
 
-// Sends one picture in pieces and goes on where the last try ended, also in a later call.
-async function carry(ask: Ask, root: string, cwd: string, name: string) {
-  const { bytes, made } = load(locate(root, name, cwd))
+// Sends one media file in pieces and goes on where the last try ended, also in a later call.
+async function carry(ask: Ask, root: string, cwd: string, name: string, external = false) {
+  const { bytes, made } = load(locate(root, name, cwd, external))
   kind(bytes)
   const sha256 = sha(bytes), base = { sha256, bytes: bytes.length }
   let r = await patient(ask, { action: 'picture', input: base }), size = piece, failed = 0, again = false, slow = false
@@ -42,9 +44,9 @@ async function carry(ask: Ask, root: string, cwd: string, name: string) {
       if (r.ok) { failed = 0; if (!slow) size = Math.min(piece, size * 2); continue }
     }
     if (code(r) === 'PICTURE_DAMAGED' && !again) { again = true; r = { ok: true, have: 0 }; continue }
-    if (!lost(r)) throw new Told(code(r) ?? 'LINK_UNAVAILABLE', String((r.error as { say?: string }).say ?? 'The picture was not taken.'))
+    if (!lost(r)) throw new Told(code(r) ?? 'LINK_UNAVAILABLE', String((r.error as { say?: string }).say ?? 'The file was not received.'))
     // A slow line gets smaller pieces, a short break does not. Where to go on is asked, not guessed.
-    if (++failed > 5) throw new Told('LINK_UNAVAILABLE', 'The other computer stopped answering while a picture was on its way. Call submit again: it goes on from there and nothing is sent twice.')
+    if (++failed > 5) throw new Told('LINK_UNAVAILABLE', 'The other computer stopped answering while a file was on its way. Call submit again: it goes on from there and nothing is sent twice.')
     if (slow) size = Math.max(32768, size >> 1)
     slow = false
     await sleep(failed * 500)
@@ -52,20 +54,26 @@ async function carry(ask: Ask, root: string, cwd: string, name: string) {
   }
 }
 
-type Handed = { root?: string; client?: Caller; edits?: Edit[]; cwd?: string }
-// submit with paths on this computer. The pictures go first, then one short call names them.
-export async function handIn(ask: Ask, raw: Record<string, unknown>, { root = process.cwd(), client, edits = [], cwd = root }: Handed = {}): Promise<Reply> {
+type Handed = { external?: boolean; root?: string; client?: Caller; edits?: Edit[]; cwd?: string }
+type Carried = Awaited<ReturnType<typeof carry>>
+// Validate the entire list before opening any file. Paths stay here, only hashes and ages travel.
+export async function handIn(ask: Ask, raw: Record<string, unknown>, { root = process.cwd(), client, edits = [], cwd = root, external }: Handed = {}): Promise<Reply> {
   try {
-    const input: Record<string, unknown> = { ...raw }, made: Record<string, { saved: number; touched: number }> = {}
-    for (const side of ['before', 'after']) if (typeof raw[side] === 'string') {
-      const sent = await carry(ask, root, cwd, raw[side])
-      input[side] = { sha256: sent.sha256 }
-      made[side] = sent.made
-    }
+    const { request = randomUUID(), ...body } = raw
+    id.parse(request)
+    const input: Record<string, unknown> = { ...(external && !body.task && { new: true }), ...body }
+    const { before, after, variants } = parseSubmission(input)
+    const send = (file: string) => carry(ask, root, cwd, file, external)
+    const first = before && await send(before), last = after && await send(after)
+    const choices: { name: string; media: Carried }[] = []
+    for (const { name, file } of variants ?? []) choices.push({ name, media: await send(file) })
     const now = Date.now(), ago = (at: number) => Math.max(0, Math.round(now - at))
-    for (const side in made) Object.assign(input[side] as object, { saved: ago(made[side]!.saved), touched: ago(made[side]!.touched) })
+    const stamp = ({ sha256, made }: Carried) => ({ sha256, saved: ago(made.saved), touched: ago(made.touched) })
+    if (first) input.before = stamp(first)
+    if (last) input.after = stamp(last)
+    if (variants) input.variants = choices.map(({ name, media }) => ({ name, media: stamp(media) }))
     const work = happened(root, edits).map(e => ({ name: Array.from(basename(e.path)).slice(0, 100).join('') || 'file', ago: ago(e.at), times: (e.times ?? [e.at]).map(ago) }))
-    return await patient(ask, { action: 'submit', input: { request: randomUUID(), ...input, ...(work.length && { edits: work }) }, ...(client && { client }) })
+    return await patient(ask, { action: 'submit', input: { request, ...input, ...(work.length && { edits: work }) }, ...(client && { client }) })
   } catch (e) { return refusal(reason(e), e instanceof Told ? e.say : undefined) }
 }
 
@@ -87,7 +95,7 @@ function keep(root: string, c: Caller, s: State) {
 }
 
 // The person's marks are drawn on a copy over there. The agent gets a file it can open here.
-async function fetchMarked(ask: Ask, root: string, name: string) {
+async function fetchMarked(ask: Ask, root: string, name: string, client: Caller) {
   // The name becomes a path here, so it has to be exactly one of ours, and the content a picture.
   if (!markedName.test(name)) return
   const file = join(place(root), name)
@@ -95,7 +103,7 @@ async function fetchMarked(ask: Ask, root: string, name: string) {
   const parts: Buffer[] = []
   let size = 0, digestOf = '', total = 1
   while (size < total) {
-    const r = await patient(ask, { action: 'picture', input: { get: name, offset: size } })
+    const r = await patient(ask, { action: 'picture', input: { get: name, offset: size }, client })
     if (!r.ok || typeof r.data !== 'string') return
     const b = Buffer.from(r.data, 'base64')
     total = Number(r.bytes); digestOf = String(r.sha256)
@@ -109,29 +117,33 @@ async function fetchMarked(ask: Ask, root: string, name: string) {
   return file
 }
 
-const reads = new Set(['list', 'show', 'rules'])
+const reads = new Set(['list', 'show', 'rules', 'answers'])
 export function farRun(client: Client, root: string, link: Link, send?: Exchange): Runner {
   const ask = connect(link.alias, link.project, send), open = new Map<string, string>()
   return async (session, action, input, page) => {
     const c = { kind: client, session }
-    if (typeof action !== 'string' || !['next', 'submit', 'note', 'turn', ...reads].includes(action)) return refusal('PERSON_ONLY')
+    if (typeof action !== 'string' || !['next', 'submit', 'send', 'doing', 'suggest', 'note', 'turn', ...reads].includes(action)) return refusal('PERSON_ONLY')
     let r: Reply
     if (reads.has(action)) r = await patient(ask, { action, input: { ...input, ...page }, client: c })
     else {
       // After a lost reply the agent simply calls again. The same call then keeps its request.
       const key = digest([session, action, input]), request = open.get(key) ?? randomUUID()
       open.set(key, request)
-      r = action === 'submit' ? await handIn(ask, { ...input, request }, { root, client: c, edits: recall(root, c).edits, cwd: process.cwd() })
-        : await patient(ask, { action, input: { ...input, request }, client: c })
+      r = action === 'submit' || action === 'send' ? await handIn(ask, { ...input, request }, { external: action === 'send', root, client: c, edits: recall(root, c).edits, cwd: process.cwd() })
+        : await patient(ask, { action, input: { ...(action === 'doing' && { machine: hostname() }), ...input, request }, client: c })
       if (!lost(r)) open.delete(key)
     }
     if (lost(r)) return refusal('LINK_UNAVAILABLE', (r.error as { say?: string }).say)
     const e = r.error as { code?: string; say?: string } | undefined
     if (e?.code && !e.say) return refusal(e.code)
-    for (const field of ['picture', 'marked']) if (typeof r[field] === 'string') {
-      const file = await fetchMarked(ask, root, r[field])
+    for (const field of ['picture', 'marked', 'before', 'originalBefore', 'originalAfter', 'originalMarked']) if (typeof r[field] === 'string') {
+      const file = await fetchMarked(ask, root, r[field], c)
       if (file) r[field] = file
-      else { delete r[field]; r.morePicture = 'The copy with the marks did not arrive. Use the places instead.' }
+      else { delete r[field]; r.morePicture = 'A picture did not arrive. Repeat this request to get a fresh copy.' }
+    }
+    if (r.fromTask && Array.isArray(r.versions)) for (const version of r.versions) {
+      if (typeof version?.file !== 'string') continue
+      version.file = await fetchMarked(ask, root, version.file, c)
     }
     return r
   }

@@ -64,7 +64,7 @@ const help = {
     claim: 'Use {task,revision,generation,request}. Save the returned fence.',
     report: 'Use {task,fence,result,evidence,next,mode,request}. Mode is renew or release.',
     arrive: 'Use {task,request} for your existing assignment.',
-    look: 'With an explicit look grant: next {request}, submit {request,title or task,before,after} with picture paths here, note {request,task,text,ask}, turn {request,name,done?,back?}, list, show, rules, and for shared things queue {resource}, take, renew, release.',
+    look: 'With an explicit look grant: next {request}, submit {request,title or task,before,after} with picture paths here, note {request,task,text,ask}, turn {request,name,done?,back?}, suggest {request,task,reason}, list, show, answers, rules, and for shared things queue {resource}, take, renew, release.',
     owner: 'On the host: link allow NAME prints what to set up, link off NAME ends it, link host FILE answers for one key. See docs/second-computer.md.',
     retry: 'One new request ID per write. On connection loss retry identical input, including that ID.',
 };
@@ -77,7 +77,7 @@ export async function linkCLI(args, send) {
     try {
         const ask = connect(name, expected, send), short = action === 'note' && !json?.startsWith('{');
         const input = short ? { line: json } : JSON.parse(json ?? '{}');
-        return action === 'submit' ? await (await import('./look-far.mjs')).handIn(ask, input) : await ask({ action, input });
+        return action === 'submit' || action === 'send' ? await (await import('./look-far.mjs')).handIn(ask, input, { external: action === 'send' }) : await ask({ action, input });
     }
     catch {
         return invalid();
@@ -95,7 +95,7 @@ export async function linkServer(name, expected, send) {
     server.setRequestHandler('tools/call', async (request, ctx) => {
         const valid = request.params.name === 'shift_link' && Buffer.byteLength(JSON.stringify(ctx.mcpReq.id)) <= 128;
         const args = request.params.arguments;
-        const result = !valid ? invalid() : args?.action === 'submit' ? await (await import('./look-far.mjs')).handIn(ask, args.input ?? {})
+        const result = !valid ? invalid() : args?.action === 'submit' || args?.action === 'send' ? await (await import('./look-far.mjs')).handIn(ask, args.input ?? {}, { external: args.action === 'send' })
             : await ask(args);
         return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: !result.ok };
     });

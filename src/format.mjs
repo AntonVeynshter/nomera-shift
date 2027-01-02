@@ -5,6 +5,7 @@ import { nextUpdate } from './next-update.mjs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
+import { openDetail } from './workers/detail-reader.mjs';
 import { noSymlinkPath } from './paths.mjs';
 import { assertDetailFresh, DETAIL_EXPIRED_MESSAGE, writeRetainedDetail } from './detail-retention.mjs';
 import { createExecutionContext, requireExecutionBudget } from './execution-context.mjs';
@@ -383,9 +384,7 @@ export function readDetailPage(profile, reference, { offset = 0, maxOutputBytes,
   const context = createExecutionContext({ operationContext });
   let descriptor;
   try {
-    noSymlinkPath(profile.root, file, {}, { operationContext: context });
-    requireExecutionBudget(context);
-    descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    descriptor = openDetail(file, context, () => noSymlinkPath(profile.root, file, {}, { operationContext: context }));
   } catch (error) {
     requireValue(error.code !== 'ENOENT', 'DETAIL_EXPIRED', DETAIL_EXPIRED_MESSAGE);
     throw error;

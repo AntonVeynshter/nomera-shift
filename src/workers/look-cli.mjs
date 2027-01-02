@@ -92,6 +92,8 @@ export async function show(p, { browser = true, port } = {}) {
     return web;
 }
 async function run([command, ...args]) {
+    if (command && ['send', 'answers', 'doing', 'suggest'].includes(command))
+        return (await import('./look-short.mjs')).short([command, ...args]);
     if (command === 'open') {
         const o = options(args, ['no-browser'], ['project', 'port']);
         const p = project(o.text('project')), web = await show(p, { browser: !o.found['no-browser'], port: Number(o.text('port') ?? 0) || undefined });

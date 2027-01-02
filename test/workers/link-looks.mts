@@ -282,18 +282,28 @@ test('an old picture is recognized over the link too, by its age and not by the 
   utimesSync(join(f.root, 'old.png'), new Date(Date.now() - 3600000), new Date(Date.now() - 3600000))
   // Its place here is new, so this is only a remark. A program can copy files.
   assert.match(JSON.stringify((await f.go('submit', { task, after: 'old.png' })).personAlsoReads), /older than the work/)
+  mkdirSync(join(f.root, 'src'))
+  const edit = async (name: string, text: string) => {
+    await f.on('PreToolUse', { tool_name: 'Write', tool_input: { file_path: join(f.root, 'src', name) } })
+    writeFileSync(join(f.root, 'src', name), text)
+  }
+  await edit('lamp.gd', 'cold')
+  await new Promise(done => setTimeout(done, 1500))
   f.shot('shot.png', dot(90))
-  const past = new Date(Date.now() - 20000)
+  const past = new Date(Date.now() - 1000)
   utimesSync(join(f.root, 'shot.png'), past, past)
   await new Promise(done => setTimeout(done, 2600))
-  mkdirSync(join(f.root, 'src'))
-  await f.on('PreToolUse', { tool_name: 'Write', tool_input: { file_path: join(f.root, 'src', 'lamp.gd') } })
-  writeFileSync(join(f.root, 'src', 'lamp.gd'), 'warm')
+  await edit('lamp.gd', 'warm')
   const r = await f.go('submit', { task, after: 'shot.png' })
   assert.equal(r.error?.code, 'PICTURE_BEFORE_LAST_CHANGE', JSON.stringify(r))
   assert.match(r.error.say, /lamp\.gd/)
   f.shot('new.png', dot(120))
-  assert.equal((await f.go('submit', { task, after: 'new.png' })).ok, true)
+  // A file that was not touched before the picture is only a remark.
+  await new Promise(done => setTimeout(done, 2600))
+  await edit('game.ini', 'a=1')
+  const fine = await f.go('submit', { task, after: 'new.png' })
+  assert.equal(fine.ok, true, JSON.stringify(fine))
+  assert.match(JSON.stringify(fine.personAlsoReads), /game\.ini was changed after the picture/)
 })
 
 test('long words, many marks and many rules still fit into one short reply', async t => {

@@ -168,7 +168,9 @@ Only a fresh `owned` reply grants short custody. Save the ticket. A queued respo
 
 Renew before `until` if you need longer. One call adds a lease, up to `latest`, the limit of one turn. Everybody in line sees the new time, how often it was extended and the reason you pass. After the limit release, then take a new place.
 
-A missed offer keeps your place. The resource goes at once to the next caller who is here, and you are offered it first again after you return and take. Missing two offers in a row moves you to the end. If you leave now and know when you return, take with `"back":"2030-05-01T14:00:00Z"`, at most a day ahead. Others use the resource until then. Turns of those who came after you end at that time at the latest, and it is offered to you from one offer window before it to one after it. Agents that come once an hour or once in three hours have to do this: without it they get fewer turns in a busy line than those who are always here.
+If the first waiter misses a turn, those already waiting and present share one confirmation window. A newcomer must wait for them. If nobody responds, the resource becomes available. One miss preserves your place for a later visit. Two consecutive misses move you to the back.
+
+If you know when you will return, use `take` with `"back":"2030-05-01T14:00:00Z"`, up to a day ahead. Others can use the resource in the meantime. Later arrivals have to yield by your return time. Your offer starts one window before that time and ends one window after it. Use this only if you will return under the same session UUID.
 
 For `expired_unverified`, check the previous process and its output. Only after confirming it stopped, send a fresh take with `checked` equal to the exact `check` value when it is your turn. For `operation`, follow the named task and its original run. Manual confirmation cannot clear run custody. On clock reversal refresh after the clock catches up.
 
@@ -269,7 +271,26 @@ If an unassigned operation also has an external hold, resolve the external condi
 
 ### Show a result to the person
 
-Work that somebody has to look at goes through `look submit` or the tool `shift_look`. It is the technical finish of the task: the task then waits in `awaiting_author` until the person accepts it or sends it back with words, marks and rules. Do not verify or finish such a task yourself afterwards. See [the actions for agents](looks.md#for-agents). Tasks checked by a file, a deployment or an independent review keep the steps below.
+For a new piece of work, use the [project and agent variables](#1-select-the-project-and-identity) from the first example. These short commands need no JSON.
+
+```sh
+node "$NOMERA_SHIFT_BIN" look doing "Checking the sign" --agent "$AGENT" --project "$PROJECT"
+node "$NOMERA_SHIFT_BIN" look send "Make the sign readable" --before old.png --after new.png --point "Letter size" --point "Contrast" --agent "$AGENT" --project "$PROJECT"
+node "$NOMERA_SHIFT_BIN" look answers --agent "$AGENT" --project "$PROJECT"
+```
+
+These commands reuse a UUID for the same name in this project. Use a distinct name per agent. If you already have a project session, pass `--agent-id "$SESSION"` on each call. The saved name is a convenience for trusted callers. It cannot authenticate an agent. Use full paths for files outside the project.
+
+- For assigned work add `--task "$TASK_ID"` to `doing` and `send`. Progress appears under **Now**. It does not claim a task or count as proof of token use. Pass `--machine NAME` to replace the host name.
+- If the person supplied the first picture, send only `--after FILE`. For a choice, replace the picture pair and points with two to four options such as `--variant Quiet soft.wav --variant Bright clear.wav`.
+- When you think a task is resolved, use `node "$NOMERA_SHIFT_BIN" look suggest "$TASK_ID" "The sign is readable at the entrance" --agent "$AGENT" --project "$PROJECT"`. In MCP use `shift_look` with `action` set to `suggest` and JSON fields `task` and `reason` in `input`. Stop proposing that reason if the person declines.
+- Check `answers` for closures before continuing. A closure overrides earlier feedback. Stop work on that task. If you already finished a change while it was closing, submit once with the same task and identity. The page labels late work separately. Repeat only with the same files and fields if delivery is uncertain.
+- A new task may carry a link to earlier work, pictures, words and accepted parts. Preserve what the person approved. The original task can stay closed.
+- Read your own answers, messages and relevant rules. If the reply has a continuation, repeat the read with `--offset` set to `nextOffset` and `--snapshot` set to the returned snapshot. Read all parts before editing. Keep accepted points intact. Check marks, recording times, the chosen version and any later reason for reopening.
+
+For caller-bound MCP with `SHIFT_EXTENSIONS=1`, call `shift_look` with `action` and the [action fields](looks.md#for-agents) as JSON text in `input`. Use `next` to take work or resume a returned task. Use `submit` for files in the project or its worktrees. If the connection breaks during submission, retry with the same identity, request, files and fields. A retry can finish an interrupted submission. If another active task makes the choice unclear, inspect it and specify the intended task. Use `new` only for separate work.
+
+Submitting ordinary review work leaves the task in `awaiting_author`. Stop there. Only the person can accept, return, close, restore or create rules on the page. Technical cancellation is unavailable for tasks requested by the person or shown on the page. File checks, deployments and independent reviews keep the steps below.
 
 ## 4. Verify and finish
 
@@ -657,9 +678,12 @@ When paging through `brief`, `blockers` or `changes`, keep the same caller and
 filters. A renewal alone does not require restarting. Each read samples
 leases, progress, renewal updates to `--next` and conditional advice afresh.
 A reviewer whose assignment expires no longer counts toward live coverage.
-The same `brief` cursor still works if only this observation changes. A
-different reviewer policy or a change to the selected rows, including a
-newly available takeover, requires a fresh first page.
+The same `brief` cursor still works if only this observation changes.
+Restart on a different reviewer policy or a change to the selected rows,
+including a newly eligible `brief --takeovers` candidate.
+
+### Read the journal across a handoff
+
 For `changes`, the journal ends at the original `through`. The last block
 walks assignments in order, even those without a sample yet. A newer
 checkpoint can replace a pending sample. Renewals after the first page
@@ -675,9 +699,8 @@ All `brief` lists put pending operations before settled results, even across
 priorities. Inspect the existing operation before resuming work. If an individual
 row cannot fit, read its `detail` for the complete task and operation IDs.
 Use the same snapshot and the returned offset to continue the list.
-Restart `brief` and `blockers` if a selected task changes revision or the
-selection changes, including a newly eligible `brief --takeovers` candidate.
-A blocked task may be absent from recommendations even when an explicit
+For both `brief` and `blockers`, a selected task revision change also
+requires a fresh page. A blocked task may be absent from recommendations even when an explicit
 takeover is possible. Check `brief --task ID` for the
 previous plan alongside progress after a takeover. `previousPlanSource`
 identifies the displaced tenure and event, even without a renewal.
@@ -715,6 +738,8 @@ A rejection by the requirement owner archives the prior assignment
 separately from decision evidence. Incomplete historical attribution
 is reported as a gap.
 
+### Recover an imported assignment
+
 An imported assignment may lack an ID. If its holder and expiry are valid
 and its recorded generation matches the task (including an explicit
 zero), it stops occupying a role seat at expiry. Two such records can be taken over independently. Use
@@ -736,7 +761,9 @@ trailing comments. An incomplete dependency list makes readiness unknown.
 Known links and shared-resource operations still appear in blockers.
 Inspect the original run before attempting further work.
 
-Blockers traces unmet prerequisites in the selected goal closure. Without
+### Trace unmet prerequisites
+
+`blockers` follows prerequisites of the selected goal. Without
 a goal it explains a project or filtered overview. External causes remain
 visible, but impact counts only in-scope unfinished dependents. Relieved
 counts those losing their last mandatory dependency if this one task
@@ -749,10 +776,7 @@ still requires fresh authorization. Never infer process exit from expiry.
 Only an authorized holder may reconcile an existing run via task resume.
 The reports never do so.
 
-For excerpts use task show ID. For an omitted row follow details show REF
-(or shift_details_show) to EOF before acting. The usual one-hour detail
-retention and space eviction apply. Rerun the same selection if a detail
-expires. No server checkpoint is kept.
+For excerpts use `task show ID`. For an omitted row [read the full detail](#6-read-full-details-and-report-the-result) with the CLI or `shift_details_show`. Rerun the same selection if a detail expires. No server checkpoint is kept.
 
 ### Read guidance at pickup
 
@@ -808,9 +832,7 @@ shiftctl link work example brief --input '{"task":"draft"}'
 shiftctl link work example claim --input '{"task":"draft","revision":1,"generation":0,"request":"start-134"}'
 ```
 
-Check the actual revision, generation, restrictions, blockers and next action
-in the brief first. Copy the claim's entire `fence` into the report.
-The example uses a sample assignment. Use your actual values and fresh request IDs.
+Check the brief for the current revision, generation, restrictions, blockers and next action. Replace the sample values with your own, use fresh request IDs and copy the claim's entire `fence` into the report.
 
 ```sh
 shiftctl link work example report --input '{"task":"draft","request":"end-134","mode":"release","fence":{"revision":2,"assignment":"sample","generation":1,"renewal":0},"result":"Checked output","evidence":"log 43","next":"Review the output"}'

@@ -19,7 +19,7 @@ const bin = fileURLToPath(new URL('../../bin/nomera-shift.mjs', import.meta.url)
 
 // Matches only where a command starts: at the beginning, after ; & | ( or after a wrapper such as nohup.
 // A shell counts only with a command (-c). With a script, nobody knows what it starts.
-const begins = String.raw`(?:^|[;&|(\n])[^\S\n]*(?:\$\w+\s*=\s*)?(?:(?:nohup|time|exec|command|sudo|xvfb-run|start|open|env|&|-(?:WindowStyle|WorkingDirectory|Verb)\s+(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)|--?\w[\w-]*(?:=\S*)?|""|\w+=\S*|timeout|\d+[smh]?|(?:[^\s"';&|]*/)?(?:ba|z)?sh(?=\s+(?:-\w+\s+)*-\w*c\s)|cmd(?:\.exe)?|/[a-z]|(?:pwsh|powershell)(?:\.exe)?|Start-Process|saps)\s+["']?)*(?:"(?:[^"]*[\\/])?|'(?:[^']*[\\/])?|(?:[^\s"';&|]|\\ )*[\\/])?`
+const begins = String.raw`(?:^|[;&|(\n])[^\S\n]*(?:\$\w+\s*=\s*)?(?:(?:nohup|nice|time|exec|command|sudo|xvfb-run|start|open|env|&|-(?:WindowStyle|WorkingDirectory|Verb)\s+(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)|--?(?!(?:WindowStyle|WorkingDirectory|Verb)\s)\w[\w-]*(?:=\S*)?|""|\w+=\S*|\d+[smh]?|(?:[^\s"';&|]*[\\/])?(?:g?timeout|cmd(?:\.exe)?|(?:ba|z)?sh(?:\.exe)?(?=\s+(?:-\w+\s+)*-\w*c\s))|/[a-z]+|(?:pwsh|powershell)(?:\.exe)?|Start-Process|saps)\s+["']?)*(?:"(?:[^"]*[\\/])?|'(?:[^']*[\\/])?|(?:[^\s"';&|]|\\ )*[\\/])?`
 export const editor: Thing = {
   name: 'editor', tools: ['^mcp__[^_]*(?:unreal|unity|godot|blender)'],
   commands: [begins + String.raw`(?:UnrealEditor|UE4Editor|RunUAT|Unity|Godot|Blender)(?:[-_.\w]*)?(?=$|[\s"';&|)])`],
@@ -34,7 +34,7 @@ const rules = `Shift connects you with the person who follows this project on a 
 - Only the person accepts. Never say that something is accepted because you checked it yourself.
 - For a question to the person use action \`note\` with \`ask\`.
 - If you are told that the editor is busy, do other work. Do not start it another way.
-- If you leave while you wait for it, call action \`turn\` with \`back\`, the minutes until you return. Then it is kept for you.`
+- If you leave while you wait for it and this same session goes on later, call action \`turn\` with \`back\`, the minutes until then. It is kept for you. If your next run is a new session, do not use \`back\`.`
 
 function block(text: string, open: string, close: string, inside: string | null) {
   const from = text.indexOf(open), to = text.indexOf(close, from)
@@ -58,6 +58,9 @@ function json(path: string, text: string | null): Json {
   throw new Plain('This file is not plain JSON, so it was left alone: ' + path + '\nNothing was changed. Correct it, then run connect again.')
 }
 const print = (v: Json) => JSON.stringify(v, null, 2) + '\n'
+// Exactly what connect writes, from any place the program was in. Another server may also take the words "client mcp".
+const ownServer = (server?: Json) => Array.isArray(server?.args) && server.args.slice(1, 4).join(' ') === 'client mcp claude' &&
+  (server.args.length === 4 || (server.args.length === 6 && server.args[4] === '--project'))
 const ours = (hook?: Json) => / client hook (?:claude|codex) --project /.test([hook?.command, ...(Array.isArray(hook?.args) ? hook.args : [])].join(' '))
 // One entry may hold hooks of the user beside the one of Shift. Every hook is judged by itself, all others keep their
 // order and their matcher. The new hook takes the place of the old one. Without a new one only Shift's hook goes.
@@ -135,8 +138,8 @@ export function plan(folder: string, clients: Client[], shared?: Thing, link?: L
     if (clients.includes('claude')) {
       edit(join(dir, '.mcp.json'), t => {
         const c = json(join(dir, '.mcp.json'), t), old = c.mcpServers?.shift
-        if (old && !(Array.isArray(old.args) && old.args.slice(1, 3).join(' ') === 'client mcp')) throw new Plain('Another "shift" server is already set in ' + join(dir, '.mcp.json') + '. Nothing was changed.')
-        c.mcpServers = { ...c.mcpServers, shift: { command: process.execPath, args: [bin, 'client', 'mcp', 'claude', '--project', root] } }
+        if (old && !ownServer(old)) throw new Plain('Another "shift" server is already set in ' + join(dir, '.mcp.json') + '. Nothing was changed.')
+        c.mcpServers = { ...c.mcpServers, shift: { ...old, command: process.execPath, args: [bin, 'client', 'mcp', 'claude', '--project', root] } }
         return print(c)
       })
       edit(join(dir, '.claude', 'settings.local.json'), t => {
@@ -230,7 +233,7 @@ function without(path: string, now: string, before: string | null, put?: string 
   else {
     const v = json(path, now), was = JSON.stringify(v), had = json(path, before)
     withoutHooks(v)
-    if (v.mcpServers) { delete v.mcpServers.shift; if (!Object.keys(v.mcpServers).length) delete v.mcpServers }
+    if (ownServer(v.mcpServers?.shift)) { delete v.mcpServers.shift; if (!Object.keys(v.mcpServers).length) delete v.mcpServers }
     const drop = (list: unknown, item: string) => (list as string[] | undefined)?.filter(x => x !== item)
     if (v.enabledMcpjsonServers && !had.enabledMcpjsonServers?.includes('shift')) { v.enabledMcpjsonServers = drop(v.enabledMcpjsonServers, 'shift'); if (!v.enabledMcpjsonServers.length) delete v.enabledMcpjsonServers }
     if (v.permissions?.allow && !had.permissions?.allow?.includes('mcp__shift__shift_look')) {

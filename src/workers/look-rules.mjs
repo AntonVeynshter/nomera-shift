@@ -47,14 +47,19 @@ function record(p, by, data) {
         s.close();
     }
 }
-export function addRule(p, by, words, place, ctx) {
+export function checkRuleSpace(p, words, place, ctx) {
     const rule = text.parse(words), here = place === undefined ? undefined : where.parse(place);
     guard({ rule, here });
     const all = coordinate(p, false, ctx, (db, now, tick) => rules(db, now, tick));
     const known = all.find(r => plain(r.text) === plain(rule) && (here ? samePlace(here, r.place) : !r.place));
+    if (!known)
+        check(all.length < most, 'TOO_MANY_RULES');
+    return { known, rule, here };
+}
+export function addRule(p, by, words, place, ctx) {
+    const { known, rule, here } = checkRuleSpace(p, words, place, ctx);
     if (known)
         return { id: known.id };
-    check(all.length < most, 'TOO_MANY_RULES');
     const id = rulePrefix + randomUUID().slice(0, 8);
     record(p, by, { action: 'publish', id, request: id, effect: 'notice', text: rule, scope: here ? { kind: 'place', id: here } : { kind: 'project' } });
     return { id };

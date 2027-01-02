@@ -1,5 +1,18 @@
 // Every refusal says what to do next in plain words. Codes stay for programs.
 const hints = {
+    CHECK_VARIANTS: 'Send two to four named options together, separate from a before and after pair or a point review.',
+    CHOOSE_VARIANT: 'Choose one option to accept, or send them all back with a note.',
+    SAME_VARIANT: 'Choose a different file for each option.',
+    MIXED_MEDIA: 'Use only sound files together or only pictures and video together.',
+    SOUND_MARKS: 'Mark a time on the recording and add a few words.',
+    PERSON_BEFORE: 'The person already supplied the picture before the change. Send just the task and the new picture.',
+    AFTER_NEEDED: 'Show the new picture for this request.',
+    PICTURE_TOO_LARGE: 'Choose a smaller picture or reduce its resolution.',
+    REQUEST_CONFLICT: 'This request was already saved with other words or another picture. Check All tasks first.',
+    TOO_MANY_POINTS: 'Keep at most six points including those still open.',
+    CHECK_POINTS: 'Choose Good or Fix for each part of this work.',
+    FOLLOW_WORDS: 'Describe the new task before accepting.',
+    WORDS_NEEDED: 'Say what should change first.',
     TITLE_NEEDED: 'Say in title what changed, in one sentence.',
     TASK_OR_NEW: 'Use task for work you took, or new:true for separate work. Not both.',
     WHICH_TASK: 'You already hold a task. Pass its id as task, or new:true if this is separate work.',

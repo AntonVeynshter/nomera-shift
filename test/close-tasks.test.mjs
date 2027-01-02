@@ -1,0 +1,9 @@
+import './workers/looks-close.mts';
+import './workers/looks-access.mts';
+import './workers/looks-derive.mts';
+import './workers/looks-queue.mts';
+import './workers/looks-suggest.mts';
+import './workers/looks-refusal.mts';
+import './workers/looks-notices.mts';
+import './workers/looks-late.mts';
+import './workers/looks-closed-history.mts';

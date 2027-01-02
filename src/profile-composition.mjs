@@ -111,6 +111,7 @@ export function initializeSourceProject(projectPath, options = {}, runtime) {
 // bounded batch; a constructor may invoke it before a Store handle exists.
 export function taskStoreOptions(profile) {
   return { ...foundation.taskStoreOptions(profile),
+    ...(profile.acceptance?.authorSessionIds?.length && { authorSessionIds: profile.acceptance.authorSessionIds }),
     ...(profile.acceptance?.retainReviewerDecision === true && { retainReviewerDecision: true }),
     ...(profile.acceptance?.manualReviewerRoleIds !== undefined &&
       { manualReviewerRoleIds: profile.acceptance.manualReviewerRoleIds }),

@@ -56,7 +56,7 @@ export function happened(folder: string, all: Edit[]) {
 // The first moment of the present round: the person's answer, or when this session took the task.
 // An assignment that ran out and was taken again by the same session does not start it anew.
 function began(db: DB, actor: Actor, task: string, last?: Card): { at: number; what: string } | undefined {
-  if (last?.answer) return { at: last.answer.at, what: 'the person answered' }
+  if (last?.answer) return { at: last.reopened?.at ?? last.answer.at, what: 'the person answered' }
   let at: number | undefined
   for (const e of db.prepare("SELECT operation,actor_id AS actor,at FROM events WHERE task_id=? AND operation IN ('claim','takeover','transfer','reassign','reopen','author_acceptance') ORDER BY seq DESC LIMIT 200").all(task)) {
     if (!['claim', 'takeover'].includes(String(e.operation)) || !same(String(e.actor), actor.sessionUuid)) break
@@ -66,15 +66,16 @@ function began(db: DB, actor: Actor, task: string, last?: Card): { at: number; w
 }
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-GB')
-type Sent = { task: string; last?: Card; before?: Media; after?: Media; made?: Made; unseen?: string; build?: string; note?: string; edits?: Edit[] }
+type Sent = { task: string; photo?: boolean; last?: Card; before?: Media; after?: Media; made?: Made; unseen?: string; build?: string; note?: string; edits?: Edit[] }
 export function inspect(p: Profile, actor: Actor, ctx: object, s: Sent): { doubts?: string[]; compare?: true; again?: true } {
   const doubts: string[] = [], { before, after, made } = s
   let again: true | undefined
   if (after && !s.unseen) {
     const bytes = read(p, after), first = before && read(p, before), print = essence(bytes, after.mime)
     check(!first || (before.digest !== after.digest && essence(first, before.mime) !== print), 'SAME_PICTURE')
-    const sentBack = s.last?.answer?.choice === 'return' ? s.last.after : undefined
-    if (sentBack && (sentBack.digest === after.digest || essence(read(p, sentBack), sentBack.mime) === print)) {
+    const returned = s.last?.reopened || s.last?.answer?.choice === 'return' ? s.last : undefined
+    const previous = returned?.variants?.map(v => v.media) ?? (returned?.after ? [returned.after] : [])
+    if (previous.some(old => old.digest === after.digest || essence(read(p, old), old.mime) === print)) {
       // The person may only have asked something. Then the answer is in the note, and the same picture is right, once.
       check(s.note && s.note !== s.last!.note && !s.last!.again, 'PICTURE_WAS_SENT_BACK')
       again = true
@@ -88,14 +89,20 @@ export function inspect(p: Profile, actor: Actor, ctx: object, s: Sent): { doubt
     // A copied or renamed file may carry an older time than its place here. That proves nothing, so it only goes on the card.
     const older = (at: number) => made!.saved < at - slack ? made!.touched < at - slack ? 'surely' : 'maybe' : ''
     // Some agents start to work before they take the task. Then the older picture may well show this work.
-    const seen = (e: Edit) => (e.times ?? [e.at]).some(at => at > shown && at <= made!.saved), early = done.some(seen)
-    // A later change of the same file proves an unfinished picture, and so does the first change of all. Another file
-    // may belong to other work, so it is only a remark.
-    const later = done.filter(e => older(e.at)), edit = later.find(e => older(e.at) === 'surely' && (seen(e) || !early))
+    // On Windows a fresh file's mtime can lag the edit hook's wall clock by
+    // one system tick. This applies to files arriving from a linked computer
+    // too. Only the earlier edit gets this allowance. The later edit must
+    // still follow both timestamps by more than the full two-second margin.
+    const seen = (e: Edit) => (e.times ?? [e.at]).some(at => at > shown && at <= made!.saved + 16)
+    const early = done.some(seen)
+    // Only a later change of the same file proves an unfinished picture. Any other file may be a small thing beside
+    // work in the engine, which is not seen here, or belong to other work. So it is a remark on the card.
+    const later = done.filter(e => older(e.at)), changed = later.some(e => older(e.at) === 'surely')
+    const edit = later.find(e => older(e.at) === 'surely' && seen(e))
     // Work in the engine or a shell is not seen. A picture from right before the task was taken may show it, and one
     // that was made after the last submission may be the better one the person has not seen yet.
     const stale = !!start && !again && older(start.at) === 'surely' && !early &&
-      (!!edit || (s.last?.answer ? made!.touched < s.last.at - slack : made!.saved < start.at - 5 * 60000))
+      (changed || (s.last?.answer ? made!.touched < s.last.at - slack : made!.saved < start.at - 5 * 60000))
     if (stale && start) throw new Told('PICTURE_TOO_OLD', 'The picture after was saved at ' + clock(made!.saved) + ', before ' + start.what + ' at ' +
       clock(start.at) + '. Take a new one that shows the finished work. If nobody can see the change, submit with unseen.')
     if (edit && !again) throw new Told('PICTURE_BEFORE_LAST_CHANGE', 'The picture after was saved at ' + clock(made!.saved) + ', but you changed ' + basename(edit.path) +
@@ -105,7 +112,9 @@ export function inspect(p: Profile, actor: Actor, ctx: object, s: Sent): { doubt
   }
   if (!s.build) doubts.push('No build named')
   const told = { doubts, ...(again && { again }) }
-  if (!after?.mime.startsWith('image/')) return told
+  // Screen photographs have a different viewpoint, lens and lighting. Keep
+  // the file and freshness checks, but skip both pixel comparison paths.
+  if (s.photo || !after?.mime.startsWith('image/')) return told
   if (after.mime !== 'image/png' || (before && before.mime !== 'image/png')) return { ...told, compare: true }
   const b = pixels(read(p, after)), a = before && pixels(read(p, before))
   if (!b || (before && !a)) return { ...told, compare: true }

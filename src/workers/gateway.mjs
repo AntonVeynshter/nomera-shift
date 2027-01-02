@@ -3,7 +3,7 @@ import { admin, bytes, check, digest, guard, integer, reason, SemanticFailure, T
 import { knowledge } from './knowledge.mjs';
 import { index, watch, stop, diagnose, coverage, retry } from './indexer.mjs';
 const actions = {
-    look: ['next', 'submit', 'list', 'show', 'note', 'turn', 'rules'],
+    look: ['next', 'submit', 'list', 'show', 'note', 'turn', 'rules', 'send', 'answers', 'doing', 'suggest'],
     cleanup: ['scan', 'list', 'close', 'undo'],
     session: ['arrive', 'leave', 'note', 'recover'],
     files: ['claim', 'check', 'list', 'release', 'allow', 'submit', 'compare', 'impact', 'rechecks', 'sources', 'findings', 'credits'],
@@ -68,6 +68,7 @@ const input = z.strictObject({
 });
 const readable = new Set([
     'recover',
+    'answers',
     'findings',
     'credits',
     'rechecks',
@@ -129,7 +130,7 @@ export async function invoke(p, actor, scope, args, fits, mcp = false, context, 
         const { action, input: encoded, offset = 0, snapshot } = input.parse(args);
         const key = group.parse(scope);
         // An answer belongs to the person. Agents get no action for it.
-        check(!(key === 'look' && ['accept', 'return', 'open', 'key', 'demo', 'save', 'rule', 'unrule'].includes(action)), 'PERSON_ONLY');
+        check(!(key === 'look' && ['accept', 'return', 'reopen', 'open', 'key', 'demo', 'save', 'rule', 'unrule', 'close', 'derive', 'restore', 'dismiss', 'batch'].includes(action)), 'PERSON_ONLY');
         check(actions[key].includes(action) && !(mcp && ['serve', 'watch'].includes(action)), 'UNKNOWN_ACTION');
         check((readable.has(action) && !(key === 'files' && action === 'sources')) || (action === 'recall' && offset > 0) || (!offset && !snapshot), 'MUTATION_PAGE_REFUSED');
         if (key === 'session' && action === 'note') {
@@ -297,8 +298,9 @@ export const help = (scope) => ({
     actions: actions[group.parse(scope)],
     ...(scope === 'look' && {
         next: 'Use {} for your task: yours, sent back by the person, or the next one. It is assigned to you.',
-        submit: 'Use {task, before, after} or {title, before, after} for work without a task. Optional place, build, note. Paths of pictures or videos in the project. Before may be omitted for something new. For a change nobody can see use unseen with the reason, pictures are optional then.',
-        reads: 'List {} or {all:true}. Show {look}.',
+        submit: 'Use {task or title, after}. Optional before, place, build, note, points (1-6 labels). Use project picture or video paths. For an invisible change use unseen with the reason instead.',
+        reads: 'Your submissions: list {} or {all:true}. Show {look}.',
+        short: 'look send "Title" --after FILE --agent NAME [--point TEXT]. look answers --agent NAME. look doing "Progress" --agent NAME. look suggest TASK "Reason" --agent NAME. Reuse the same name or pass --agent-id UUID. MCP suggest uses {task, reason}. Only the person closes.',
         note: 'Use {task, text} for progress, add ask:true for a question to the person.',
         rules: 'Use {} or {place} for what the person wants every time.',
         turn: 'Use {name} before a shared thing such as editor, {name, done:true} after. Add checked:true if you made sure the earlier user is gone.',

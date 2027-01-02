@@ -1,11 +1,16 @@
 // The actions an agent has. Accepting is not one of them.
+import { hostname } from 'node:os'
 import { z } from 'zod'
 import { check, integer, label, type Actor, type Profile } from './core.mjs'
 import { list, next, note, show, submit } from './look.mjs'
+import { coordinate } from './coordination.mjs'
+import { doing } from './look-now.mjs'
+import { answers } from './look-answers.mjs'
+import { suggest } from './look-suggest.mjs'
 import { hand } from './look-rules.mjs'
 import { giveBack, use } from './look-turns.mjs'
 
-export const agentActions = ['next', 'submit', 'list', 'show', 'note', 'turn', 'rules'] as const
+export const agentActions = ['next', 'submit', 'list', 'show', 'note', 'turn', 'rules', 'send', 'answers', 'doing', 'suggest'] as const
 const turning = z.strictObject({ name: label, reason: label.default('Working with it'), done: z.literal(true).optional(), checked: z.literal(true).optional(),
   back: integer(1440, 1).optional() })
 
@@ -24,12 +29,25 @@ export function turn(p: Profile, actor: Actor, raw: unknown, ctx: object) {
       : 'Do other work and ask again later. Your place in line is kept, also when you miss a turn once. If you leave and return later, pass back with the minutes until then.' }
 }
 
+export function reportActivity(p: Profile, actor: Actor, raw: unknown, ctx: object, far = false) {
+  const update = z.strictObject({ text: z.string(), task: z.string().optional(), machine: label.optional() }).parse(raw)
+  coordinate(p, true, ctx, (db, now) => doing(db, now, actor, { ...update, machine: update.machine ?? (far ? undefined : hostname()) }))
+  return { saved: 'activity' }
+}
+
 export function lookAction(p: Profile, actor: Actor, action: string, data: unknown, ctx: object, cwd?: string, far = false): object {
   switch (action) {
     case 'next': return next(p, actor, data, ctx)
     case 'submit': return submit(p, actor, data, ctx, cwd)
-    case 'list': return list(p, data, ctx)
-    case 'show': return show(p, data, ctx, far)
+    case 'send': {
+      const input = z.looseObject({ task: z.string().optional() }).parse(data)
+      return submit(p, actor, { ...(!input.task && { new: true }), ...input }, ctx, cwd, undefined, true)
+    }
+    case 'answers': return answers(p, actor, data, ctx, far)
+    case 'suggest': return suggest(p, actor, data, ctx)
+    case 'doing': return reportActivity(p, actor, data, ctx, far)
+    case 'list': return list(p, actor, data, ctx)
+    case 'show': return show(p, actor, data, ctx, far)
     case 'note': return note(p, actor, data, ctx)
     case 'turn': return turn(p, actor, data, ctx)
     case 'rules': {

@@ -18,13 +18,15 @@ export function png(width: number, height: number, pixels: Buffer) {
     chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
 }
 
-export type Scene = { lamp?: 'cold' | 'warm'; boat?: boolean | 'far'; fog?: boolean; marks?: { x: number; y: number; w: number; h: number }[] }
+export type Scene = { lamp?: 'cold' | 'warm'; boat?: boolean | 'far'; distance?: number; fog?: boolean; haze?: number;
+  planks?: 'cold' | 'warm'; plankPower?: number; lampPower?: number; marks?: { x: number; y: number; w: number; h: number }[] }
 // A pier at dusk. 0..1 coordinates keep the drawing independent of its size.
 export function pier(scene: Scene, width = 960, height = 540) {
   const { lamp, boat, fog, marks = [] } = scene
   const pixels = Buffer.alloc(width * height * 3)
   const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i]! - v) * Math.min(1, Math.max(0, t)))
   const light = lamp === 'warm' ? [255, 190, 112] : [196, 224, 255]
+  const plankLight = scene.planks === undefined ? light : scene.planks === 'warm' ? [255, 190, 112] : [196, 224, 255]
   const deck = (y: number) => 0.045 + (y - 0.66) * 0.62
   for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
     const x = px / width * 16 / 9, y = py / height
@@ -41,7 +43,8 @@ export function pier(scene: Scene, width = 960, height = 540) {
     }
     if (boat) {
       // The far boat is the same drawing, smaller and closer to the horizon.
-      const far = boat === 'far', bx0 = far ? 0.62 + (x - 0.72) / 0.45 : x, by0 = far ? 0.655 + (y - 0.622) / 0.45 : y
+      const far = boat === 'far', scale = scene.distance ?? 0.45
+      const bx0 = far ? 0.62 + (x - 0.72) / scale : x, by0 = far ? 0.655 + (y - 0.622) / scale : y
       const bx = (bx0 - 0.62) / 0.13, by = (by0 - 0.655) / 0.05
       if (by > 0 && by < 1 && Math.abs(bx) < 1 - by * 0.34) c = by < 0.24 ? [196, 80, 62] : [116, 48, 46]
       if (Math.abs(bx0 - 0.62) < 0.004 && by0 > 0.45 && by0 < 0.655) c = [66, 50, 58]
@@ -63,10 +66,13 @@ export function pier(scene: Scene, width = 960, height = 540) {
     if (y >= 0.36 && y < 0.405 && Math.abs(lx) < 0.027 - (y - 0.36) * 0.2) c = lamp ? [255, 244, 214] : [70, 74, 98]
     if (lamp) {
       const warm = lamp === 'warm' ? 1.25 : 1
-      c = c.map((v, i) => v + light[i]! * (0.5 * Math.max(0, 1 - near / (0.21 * warm)) ** 2 +
-        (y > 0.66 && Math.abs(off) < half ? 0.62 * Math.max(0, 1 - Math.hypot((x - 1.24) / 1.7, y - 0.72) / (0.17 * warm)) : 0)))
+      const spread = (scene.planks ?? lamp) === 'warm' ? 1.25 : 1
+      const glow = (scene.lampPower ?? 0.5) * Math.max(0, 1 - near / (0.21 * warm)) ** 2
+      const pool = y > 0.66 && Math.abs(off) < half
+        ? (scene.plankPower ?? 0.62) * Math.max(0, 1 - Math.hypot((x - 1.24) / 1.7, y - 0.72) / (0.17 * spread)) : 0
+      c = c.map((v, i) => v + light[i]! * glow + plankLight[i]! * pool)
     }
-    if (fog) c = mix(c, [176, 168, 180], 0.62 * Math.exp(-(((y - 0.6) / 0.11) ** 2)) * (0.72 + 0.28 * Math.sin(x * 6 + y * 14)))
+    if (fog) c = mix(c, [176, 168, 180], (scene.haze ?? 0.62) * Math.exp(-(((y - 0.6) / 0.11) ** 2)) * (0.72 + 0.28 * Math.sin(x * 6 + y * 14)))
     for (const m of marks) {
       const edge = Math.max(Math.abs(px / width - m.x - m.w / 2) * width - m.w * width / 2, Math.abs(py / height - m.y - m.h / 2) * height - m.h * height / 2)
       if (Math.abs(edge) < 5) c = Math.abs(edge) < 2.5 ? [255, 255, 255] : [17, 17, 17]

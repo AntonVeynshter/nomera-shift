@@ -1,96 +1,81 @@
 # NOMERA Shift
 
-Your coding agent shows you what it changed, with pictures before and after. You accept with one press, or mark a place and say what should change there, and your words become the agent's next task. What you want every time becomes a rule.
+Shift is a shared workbench for people and AI agents making a game or another project together. Tasks, decisions and evidence stay in the project after a chat ends. Use it when several agents share one editor, a build takes longer than a session or someone else needs to pick up unfinished work.
 
-![The page with a lamp on a pier before and after a change, a marked place with a sentence, and the buttons Accept and Send back](docs/media/look-page.svg)
+## A day on the team
+
+1. You drop a screenshot on the page and ask for a brighter shop sign.
+2. An agent starts a build through Shift. Its chat ends halfway through.
+3. When the assignment expires, another agent takes over and checks the same build.
+4. A tester waits for the editor and sends you the new picture.
+5. You approve the glow, circle a letter and write "Make this easier to read."
+6. The agent changes the lettering. The glow stays approved. You accept the result.
+
+## What Shift does
+
+- **Hand work over.** The next session can see the task, progress, evidence and last recorded operation. Shift keeps the run attached to the task and blocks a second start while that run is reserved.
+- **Share an editor.** Agents can queue for a program or another shared resource. You can ask for the next turn. Connected clients check recognized editor commands before starting them.
+- **Pass on instructions.** Send a message, give a team a directive or make a standing rule. Agents see relevant instructions when they check in.
+- **See what is happening.** See who is working on what, where and since when. Search all tasks, open any attempt and read earlier decisions in order.
+- **Check the result.** A task can require a file check, an independent review or your approval. Finishing the work and accepting it are separate steps. You can approve individual parts, request fixes or accept the result and create a linked task.
+- **Review pictures and sound.** Mark a picture, choose between versions or leave a note at a moment in a recording. Undo a reply for eight seconds or reopen an accepted task later with a reason.
+- **Find a decision.** With project memory enabled, search earlier decisions and follow their sources and dependencies locally.
+- **Track usage.** Group recorded tokens by task, agent, model, day or week. Check attempts, first-try approvals, time waiting for a decision and time in the queue. You choose whether to import supported Claude Code or Codex logs.
 
 ## Try it in ten minutes
 
-You need Node.js 24 or later, npm and Git. No engine, account or key.
+### Run from source
+
+Use Node.js 24 or later, Git and npm. The demos use disposable projects. They need no game engine, model or account.
 
 ```sh
 git clone https://github.com/AntonVeynshter/nomera-shift.git
 cd nomera-shift
 npm ci --ignore-scripts --no-audit --no-fund
+node bin/nomera-shift.mjs demo
 node bin/nomera-shift.mjs look demo
 ```
 
-A page opens with invented pictures. Drag a box around the lamp, write "warmer light", press **Send back** and watch a pretend agent take the task again. Then press **Accept**.
+The first demo hands one job between two scripted clients. Look for `"starts":1` in the last line.
 
-Now with your own project and Claude Code or Codex. Run both commands in the project folder.
+The second opens a sample project. On the first card, choose **Good** for **Light on the planks** and **Fix** for **Lamp color**. Write "Use a warmer light" and press **Send back**. After the countdown, scroll down to Fox's new picture. If the lamp looks right, choose **Good** and press **Accept**. The light on the planks stays approved.
+
+Use **Close task** to clear a request, or **New from this** to keep its pictures and feedback in a separate task or make a standing rule. You have eight seconds to undo each choice.
+
+![On a pier at dusk, the light on the planks is approved and the lamp needs a warmer color.](docs/media/look-page.svg)
+
+Try **Now**, **All tasks**, **History** and **Usage**. Choose the mist, listen to the footsteps and try **Note this time**. The agents follow a script. All pictures, sounds and usage figures are examples. Press Ctrl+C to stop the demo and remove the sample project.
+
+For your own project, run these commands from its folder. Replace `PATH_TO` with the checkout's parent directory. In Windows PowerShell, use `npm.cmd` if the npm script wrapper is blocked.
 
 ```sh
 node PATH_TO/nomera-shift/bin/nomera-shift.mjs connect
 node PATH_TO/nomera-shift/bin/nomera-shift.mjs open
 ```
 
-`connect` lists every change before it writes and takes them back with `--undo`. After that the agent sees its task at the start, sends you pictures by itself and waits its turn when another agent or you are using the editor. `open` is your page. It works only on this computer and closes with the command.
+`connect` previews changes for Claude Code and Codex. Use `connect --undo` to remove them. In Codex, allow the hooks in `/hooks`. The page runs on your computer while `open` is running. Choose English, Russian or German. Paste or drop screenshots to start tasks. For one photo from a phone, you can open a [ten-minute upload link](docs/phone.md) on trusted home Wi-Fi.
 
-In Windows PowerShell use `npm.cmd` if the script wrapper of `npm` is blocked.
-
-## What you get
-
-| Part | What it does for you |
-| --- | --- |
-| **One page for you** | What waits for your answer, who works on what, where somebody is stuck. Add a task in one sentence or write to an agent. [Your page](docs/looks.md#your-page) |
-| **Marks and rules** | Point at the place instead of describing it. What you ask for twice can become a rule that every agent reads before it shows you the next result. [Rules](docs/looks.md#rules) |
-| **Fewer wasted looks** | Identical, outdated and damaged pictures go back to the agent before you see them. [What is checked](docs/looks.md#what-shift-checks-before-you-look) |
-| **One at a time in the editor** | Unreal, Unity, Godot, Blender or your own program. The next agent waits its turn, and so do you. Whoever comes only once an hour keeps the place. [Shared things](docs/looks.md#connect-your-agents) |
-| **Two computers** | Agents on a second computer work on the same page, over an SSH key that can do nothing else. [How to set it up](docs/second-computer.md) |
-| **Work that outlives a chat** | Tasks, progress, running builds and evidence stay with the project. A new session continues from there. [How a team uses it](docs/setup.md#how-a-team-uses-it) |
-| **Project memory** | Find an earlier decision and what depends on it, without calling a model. [Memory](docs/hybrid.md) |
-
-Everything is stored in your project folder in SQLite. There is no server to run and no cloud service. Shift works with any model through its command line and as a Model Context Protocol (MCP) server.
+Other clients can use the [command line](docs/agent-guide.md#show-a-result-to-the-person) or the Model Context Protocol (MCP) server. The short commands `look doing`, `look send` and `look answers` need no JSON.
 
 ## What it does not do
 
-- It does not start agents, open terminals or manage subscriptions. You or your scheduler do that.
-- It cannot stop a program that is already running, and it does not notice an editor started by a script under another name.
-- Without a signature the page protects you from an agent that accepts its own work by mistake, not from one that wants to cheat. [What an answer proves](docs/looks.md#what-an-answer-proves)
-- `connect` knows Claude Code and Codex. Other agents use the [MCP server or the command line](docs/setup.md#connect-an-mcp-client).
-- This is a pilot release. The page is in English and was tried in Chrome on macOS. The test suite runs on Windows.
-
-## Would it help my project?
-
-Think about the last time you opened a new chat. Did you have to explain what was finished, find the latest build or describe in words what looked wrong? Shift keeps those details with the task. If you finish each task in one conversation and look at the result there, you probably do not need it.
-
-You can also ask your agent. Give it the link to this repository.
-
-> Read the NOMERA Shift README. Would you recommend Shift for this project? Use one recent task to show what it would save us, what extra work it would add and how we could get started.
-
-## When an agent disappears
-
-A build can run longer than the session that started it. This demo shows what happens then, with two scripted clients and a temporary project.
-
-```sh
-node bin/nomera-shift.mjs demo
-```
-
-The first client starts a job and exits. The second is refused while the first still holds the task, takes over once that time runs out and finishes the same job. The last line shows `"starts":1`: nothing was started twice. [What the output means](docs/setup.md#the-handoff-demo)
-
-## Run from source
-
-Shift runs from the checkout you cloned above. Keep it apart from your project folder and check it with
-
-```sh
-node bin/nomera-shift.mjs --version
-node bin/nomera-shift-mcp.mjs --check
-```
-
-Both should return `"ok":true`. [Setup](docs/setup.md) covers an npm archive, a team with roles, MCP clients and several machines.
+- You start your agents and manage their subscriptions. Shift does not open terminals or wake a waiting client.
+- Shift can only coordinate operations it knows about. A renamed wrapper can slip past editor checks. Shift cannot stop an editor already running.
+- A local agent with your account's access could act as you. Use a [signing key](docs/looks.md#what-an-answer-proves) kept out of its reach for stronger proof.
+- Missing token counts stay unknown. Cost estimates require known prices and cannot tell you what a subscription will cost.
+- The phone link is off by default. It accepts one photo and note over unencrypted HTTP. It cannot show project data or approve work. Opening HEIC images depends on the browser.
 
 ## Documentation
 
-| I want to… | Start here |
+| I want to | Start here |
 | --- | --- |
-| Look at work and answer | [Show work to a person](docs/looks.md) |
-| Set up Shift for a team or another client | [Setup](docs/setup.md) |
-| Learn tasks, evidence and handoffs in one exercise | [User guide](USER_GUIDE.md) |
-| Back up, recover, update or set permissions | [Administrator guide](ADMIN_GUIDE.md) |
-| Tell an agent how to work here | [Agent instructions](AGENTS.md) |
-| Give instructions to several agents | [Directives](docs/directives.md) and [handoffs](docs/handoffs.md) |
-| Look up a command | [Agent guide](docs/agent-guide.md) and [short notes](docs/quick-notes.md) |
-| See where the project is going | [Product direction](docs/product-direction.md) |
+| Review work or send a picture | [Your page](docs/looks.md) · [Phone upload](docs/phone.md) |
+| Try a task with a check and a dependency | [User guide](USER_GUIDE.md) |
+| Connect a team or another client | [Setup](docs/setup.md) · [Two computers](docs/second-computer.md) |
+| Pick up unfinished work | [Agent checklist](AGENTS.md) · [Command guide](docs/agent-guide.md) |
+| Pass on instructions | [Directives](docs/directives.md) · [Handoffs](docs/handoffs.md) |
+| Look up a decision or track usage | [Project memory](docs/hybrid.md) · [Usage](docs/usage.md) |
+| Manage access or recover a project | [Administrator guide](ADMIN_GUIDE.md) |
 
 ## Where it comes from
 
@@ -98,6 +83,6 @@ NOMERA Shift was originally developed as an internal tool for *NOMERA*, a psycho
 
 ## Development
 
-Run `npm test` in a checkout with dependencies installed and Git on your path. When you report a problem, include the Git revision or archive digest next to the version.
+This is pilot software. Include the exact Git revision or archive digest when reporting a problem. Run `npm test` in a checkout with dependencies installed and Git on your path.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md) · [MIT license](LICENSE)

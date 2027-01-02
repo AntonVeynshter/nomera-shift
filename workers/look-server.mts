@@ -2,15 +2,22 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
+import { language, type Translate } from './look-language.mjs'
 import { page, type Board } from './look-view.mjs'
 
 export type Source = {
-  state(): Board
+  state(tr: Translate): Board
+  draft?(body: unknown, sent?: unknown): object
+  phone?(body: unknown, tr: Translate): Promise<object>
+  usage?(): object
+  overview?(tr: Translate): object
+  detail?(task: string, tr: Translate): object | undefined
   shot(id: string): { mime: string; bytes: Buffer } | undefined
-  act(body: unknown): { ok: boolean; say?: string }
+  act(body: unknown, tr: Translate): { ok: boolean; say?: string }
+  capture?(bytes: Buffer, mime: string): string
   marked?(bytes: Buffer): string
 }
-const limit = 16384, pictureLimit = 12 * 1024 * 1024
+const limit = 64 * 1024, pictureLimit = 12 * 1024 * 1024
 
 async function body(req: IncomingMessage, limit: number) {
   const parts: Buffer[] = []
@@ -42,14 +49,25 @@ export async function serve(source: Source, port = 0) {
         return
       }
       const rest = url.slice(route.length)
+      const tr = language(req.headers['x-shift-language'])
       if (req.method === 'GET' && !rest) return void send(200, 'text/html; charset=utf-8', page(randomBytes(16).toString('base64')))
       if (req.method === 'GET' && rest === '/state') {
-        const board = source.state()
+        const board = source.state(tr)
         // The clock moves on every read. Leave it out of the change check.
         const tag = '"' + createHash('sha256').update(JSON.stringify({ ...board, now: 0 })).digest('base64url') + '"'
         res.setHeader('ETag', tag)
         if (req.headers['if-none-match'] === tag) return void res.writeHead(304).end()
         return void send(200, 'application/json', JSON.stringify(board))
+      }
+      if (req.method === 'GET' && rest === '/usage' && source.usage)
+        return void send(200, 'application/json', JSON.stringify(source.usage()))
+      if (req.method === 'GET' && rest === '/overview' && source.overview)
+        return void send(200, 'application/json', JSON.stringify(source.overview(tr)))
+      if (req.method === 'GET' && rest.startsWith('/task?task=') && source.detail) {
+        const key = new URLSearchParams(rest.slice(6)).get('task')
+        const found = key && key.length <= 200 && source.detail(key, tr)
+        if (!found) return void send(404, 'text/plain', 'Task not found')
+        return void send(200, 'application/json', JSON.stringify(found))
       }
       const shot = req.method === 'GET' && /^\/shot\/([a-f0-9]{64})$/.exec(rest)
       if (shot) {
@@ -67,9 +85,39 @@ export async function serve(source: Source, port = 0) {
         res.setHeader('Content-Range', 'bytes ' + from + '-' + to + '/' + total)
         return void send(206, found.mime, found.bytes.subarray(from, to + 1))
       }
+      if (req.method === 'POST' && rest === '/phone' && source.phone && req.headers.origin === 'http://' + host &&
+          /^(application\/json|text\/plain)(; *charset=utf-8)?$/i.test(req.headers['content-type'] ?? '')) {
+        const request = JSON.parse((await body(req, 1024)).toString('utf8'))
+        // Only a stop beacon may use plain text. Opening requires a local JSON request.
+        if (request?.action !== 'stop' && req.headers['content-type'] !== 'application/json')
+          return void send(404, 'text/plain', 'Not found')
+        return void send(200, 'application/json', JSON.stringify(await source.phone(request, tr)))
+      }
+      if (req.method === 'POST' && rest === '/draft' && source.draft && req.headers.origin === 'http://' + host &&
+          req.headers['content-type'] === 'application/json') {
+        try {
+          const data = JSON.parse((await body(req, 65536)).toString('utf8'))
+          return void send(200, 'application/json', JSON.stringify(source.draft(data)))
+        } catch { return void send(400, 'application/json', JSON.stringify({ ok: false })) }
+      }
       if (req.method === 'POST' && rest === '/do' && req.headers.origin === 'http://' + host &&
           req.headers['content-type'] === 'application/json') {
-        return void send(200, 'application/json', JSON.stringify(source.act(JSON.parse((await body(req, limit)).toString('utf8')))))
+        const bytes = await body(req, limit)
+        const input = JSON.parse(bytes.toString('utf8'))
+        // Only a group of individually signed decisions needs the larger envelope.
+        if (bytes.length > 16384 && input?.do !== 'batch') throw Error('Too large')
+        const reply = source.act(input, tr), id = req.headers['x-shift-draft']
+        if (reply.ok && !reply.say && typeof id === 'string') {
+          try { source.draft?.({ action: 'discard', id }, input) } catch { /* The answer was already committed. */ }
+        }
+        return void send(200, 'application/json', JSON.stringify(reply))
+      }
+      if (req.method === 'POST' && rest === '/capture' && source.capture && req.headers.origin === 'http://' + host &&
+          (req.headers['content-type'] === 'image/png' || req.headers['content-type'] === 'image/jpeg')) {
+        try {
+          const picture = source.capture(await body(req, pictureLimit), req.headers['content-type'])
+          return void send(200, 'application/json', JSON.stringify({ picture }))
+        } catch { return void send(400, 'application/json', JSON.stringify({ ok: false, say: tr('badMedia') })) }
       }
       // The copy with the person's marks, drawn by the page itself. It counts only together with the answer that names it.
       if (req.method === 'POST' && rest === '/marked' && source.marked && req.headers.origin === 'http://' + host && req.headers['content-type'] === 'image/jpeg')

@@ -1,10 +1,11 @@
-// Pictures and videos a person looks at. The bytes are kept with the project, so a later
+// Pictures, videos and sounds for review. The bytes are kept with the project, so a later
 // screenshot under the same file name cannot replace what was already sent.
 import { execFileSync } from 'node:child_process'
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { check, sha, type Profile } from './core.mjs'
 import { opens } from './look-check.mjs'
+import { audioMime, mp4Type } from './look-audio.mjs'
 import { visibility } from './evidence-path.mjs'
 
 export type Media = { digest: string; mime: string; bytes: number; file?: string }
@@ -18,9 +19,9 @@ export function mediaType(b: Buffer) {
   if (b.length >= 10 && b[0] === 255 && b[1] === 216 && b[2] === 255) return 'image/jpeg'
   if (b.length >= 16 && text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'image/webp'
   if (b.length >= 16 && /^GIF8[79]a/.test(text(0, 6))) return 'image/gif'
-  if (b.length >= 16 && text(4, 8) === 'ftyp') return 'video/mp4'
+  if (b.length >= 16 && text(4, 8) === 'ftyp') return mp4Type(b)
   if (b.length >= 16 && b.readUInt32BE(0) === 0x1a45dfa3) return 'video/webm'
-  return ''
+  return audioMime(b) ?? ''
 }
 
 export function inside(root: string, file: string) {
@@ -40,7 +41,7 @@ export function checkouts(root: string): string[] {
   } catch { return [] }
 }
 
-export function locate(folder: string, name: string, cwd: string) {
+export function locate(folder: string, name: string, cwd: string, external = false) {
   const root = real(folder)
   const tries = isAbsolute(name) ? [name] : [resolve(cwd, name), resolve(root, name)]
   for (const path of tries) {
@@ -48,6 +49,14 @@ export function locate(folder: string, name: string, cwd: string) {
     try { found = real(path) } catch { continue }
     if (inside(root, found)) return found
     if (checkouts(root).some(dir => inside(dir, found))) return found
+    // Only the explicit send action imports a user-selected file outside the checkout.
+    // The existing submit contract and the project's read policy stay in force.
+    if (external) {
+      const protectedNames = new Set(['.git', '.nomera-shift', '.nomera-shift', '.ssh', '.env'])
+      check(!lstatSync(path).isSymbolicLink() && !found.toLowerCase().split(/[\\/]/).some(part => protectedNames.has(part)),
+        'PICTURE_NOT_ALLOWED')
+      return found
+    }
     check(false, 'PICTURE_OUTSIDE_PROJECT')
   }
   check(false, 'PICTURE_NOT_FOUND')
@@ -60,8 +69,9 @@ export function folder(p: Profile, create = false) {
   return dir
 }
 
-export function keep(p: Profile, name: string, ctx: object, cwd = process.cwd()): Media & { made: Made } {
-  const path = locate(p.root, name, cwd)
+export function keep(p: Profile, name: string, ctx: object, cwd = process.cwd(), external = false): Media & { made: Made } {
+  const path = locate(p.root, name, cwd, external && !p.sourceRead)
+  check(!inside(p.privateRoot, path), 'PICTURE_NOT_ALLOWED')
   const root = real(p.root)
   // An explicit reading policy also covers pictures. Shift's own folder is never a source.
   if (inside(root, path)) check(visibility(p, ctx, false)(relative(root, path).replaceAll('\\', '/')), 'PICTURE_NOT_ALLOWED')
@@ -78,7 +88,7 @@ export function load(path: string): { bytes: Buffer; made: Made } {
 export function kind(bytes: Buffer) {
   const mime = mediaType(bytes)
   check(mime, 'NOT_A_PICTURE')
-  check(opens(bytes, mime), 'PICTURE_BROKEN')
+  if (!mime.startsWith('audio/')) check(opens(bytes, mime), 'PICTURE_BROKEN')
   return mime
 }
 export function store(p: Profile, bytes: Buffer, file?: string): Media {
@@ -101,6 +111,9 @@ export function read(p: Profile, item: Media) {
   check(/^[0-9a-f]{64}$/.test(item.digest), 'PICTURE_CHANGED')
   check(item.file === undefined || /^marked-[0-9a-f]{16}\.(?:jpg|png)$/.test(item.file), 'PICTURE_CHANGED')
   const bytes = readFileSync(where(p, item))
-  check(sha(bytes) === item.digest && mediaType(bytes) === item.mime, 'PICTURE_CHANGED')
+  check(sha(bytes) === item.digest, 'PICTURE_CHANGED')
+  // Earlier versions stored an audio-only MP4 under the video type.
+  const mime = mediaType(bytes)
+  check(mime === item.mime || (mime === 'audio/mp4' && item.mime === 'video/mp4'), 'PICTURE_CHANGED')
   return bytes
 }

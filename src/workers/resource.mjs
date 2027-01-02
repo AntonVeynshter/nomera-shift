@@ -140,7 +140,7 @@ export async function resourceAction(p, actor, action, data, context, fits) {
         save(db, q);
         // Without `back` a caller that comes rarely gains little in a busy line, and nothing else would tell it.
         const hint = action === 'take' && result.state === 'queued' && !('back' in input && input.back) && !('next' in result);
-        return { ...result, ...(hint && { next: 'If you leave now, take again with back, the time you return. Then it is kept for you.' }), ...(action === 'release' && { released: true }) };
+        return { ...result, ...(hint && { next: 'If you leave now and return under the same ID, take again with back, the time you return. Then it is kept for you.' }), ...(action === 'release' && { released: true }) };
     }));
 }
 // Never fragment a mutation. Keep the ticket, exact verification fence and route first.

@@ -99,6 +99,8 @@ test('a picture from before the task, or before the last change of the work, is 
   writeFileSync(join(parent, 'scratch', 'a.py'), 'x')
   assert.equal((await fox('submit', { task, after: 'first.png' })).ok, true)
   answer(profile(), { look: see().waiting[0]!.look, choice: 'return', words: 'Still warmer' }, 'page')
+  change('Edit', { file_path: join(root, 'lamp.ts') })
+  writeFileSync(join(root, 'lamp.ts'), 'light = 1.5')
   writeFileSync(join(root, 'second.png'), dot(94))
   await sleep(2300)
   change('apply_patch', { command: '*** Begin Patch\n*** Update File: lamp.ts\n@@\n-light = 1\n+light = 2\n*** End Patch' })
@@ -154,6 +156,33 @@ test('honest orders of work are not refused, only remarked', async t => {
   assert.equal((await fox('submit', { task, after: 'fog.png' })).state, 'sent back')
   const better = await fox('submit', { task, after: 'fog2.png' })
   assert.equal(better.ok, true, JSON.stringify(better))
+})
+
+// Work in an engine is not seen here. The first file Shift sees after the picture may be a small thing beside it.
+test('after work in the engine a later small edit is a line on the card, a picture from before the task stays refused', async t => {
+  const f = await ready(t), { root, profile, fox: me } = f, fox = await f.connect(), { task } = addTask(profile(), 'Fog')
+  const edit = (path: string, text: string) => { editing(profile(), me, [join(root, path)], root, createExecutionContext()); writeFileSync(join(root, path), text) }
+  writeFileSync(join(root, 'early.png'), dot(120))
+  await sleep(2300)
+  await fox('next')
+  await sleep(2300)
+  writeFileSync(join(root, 'fog.png'), dot(121))
+  await sleep(2300)
+  edit('DefaultEngine.ini', 'a=1')
+  // The task was taken after this one and the work began after it, so it cannot show the work.
+  assert.equal((await fox('submit', { task, after: 'early.png' })).error.code, 'PICTURE_TOO_OLD')
+  const sent = await fox('submit', { task, after: 'fog.png' })
+  assert.equal(sent.ok, true, JSON.stringify(sent))
+  assert.ok(sent.personAlsoReads.includes('DefaultEngine.ini was changed after the picture'), JSON.stringify(sent))
+  assert.ok(f.see().waiting[0]!.doubts!.includes('DefaultEngine.ini was changed after the picture'))
+  // The same file before and after the picture is unfinished work.
+  answer(profile(), { look: sent.look, choice: 'return', words: 'Less fog' }, 'page')
+  await fox('next')
+  edit('DefaultEngine.ini', 'a=2')
+  writeFileSync(join(root, 'less.png'), dot(122))
+  await sleep(2300)
+  edit('DefaultEngine.ini', 'a=3')
+  assert.equal((await fox('submit', { task, after: 'less.png' })).error.code, 'PICTURE_BEFORE_LAST_CHANGE')
 })
 
 test('a question of the person is answered with a note and the same picture, once', async t => {

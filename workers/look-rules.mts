@@ -45,13 +45,17 @@ function record(p: Profile, by: Actor, data: object) {
     authorize: (a: { action: string; actor?: Actor }) => a.action === 'directive' && a.actor?.sessionUuid === by.sessionUuid }) as Store
   try { return s.recordDirective(data, by) } finally { s.close() }
 }
-export function addRule(p: Profile, by: Actor, words: string, place: string | undefined, ctx: object) {
+export function checkRuleSpace(p: Profile, words: string, place: string | undefined, ctx: object) {
   const rule = text.parse(words), here = place === undefined ? undefined : where.parse(place)
   guard({ rule, here })
   const all = coordinate(p, false, ctx, (db, now, tick) => rules(db, now, tick))
   const known = all.find(r => plain(r.text) === plain(rule) && (here ? samePlace(here, r.place) : !r.place))
+  if (!known) check(all.length < most, 'TOO_MANY_RULES')
+  return { known, rule, here }
+}
+export function addRule(p: Profile, by: Actor, words: string, place: string | undefined, ctx: object) {
+  const { known, rule, here } = checkRuleSpace(p, words, place, ctx)
   if (known) return { id: known.id }
-  check(all.length < most, 'TOO_MANY_RULES')
   const id = rulePrefix + randomUUID().slice(0, 8)
   record(p, by, { action: 'publish', id, request: id, effect: 'notice', text: rule, scope: here ? { kind: 'place', id: here } : { kind: 'project' } })
   return { id }

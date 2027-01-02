@@ -77,6 +77,8 @@ export async function show(p: Profile, { browser = true, port }: { browser?: boo
 }
 
 async function run([command, ...args]: string[]) {
+  if (command && ['send', 'answers', 'doing', 'suggest'].includes(command))
+    return (await import('./look-short.mjs')).short([command, ...args])
   if (command === 'open') {
     const o = options(args, ['no-browser'], ['project', 'port'])
     const p = project(o.text('project')), web = await show(p, { browser: !o.found['no-browser'], port: Number(o.text('port') ?? 0) || undefined })

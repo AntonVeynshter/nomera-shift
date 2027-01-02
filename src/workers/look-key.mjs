@@ -6,11 +6,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { check, digest } from './core.mjs';
 import { coordinate } from './coordination.mjs';
 import { inside } from './look-media.mjs';
+import { meta } from './look-access.mjs';
+export { humanIds, meta } from './look-access.mjs';
 const keyName = 'shift.look.signer', humanName = 'shift.look.human';
-export function meta(db, key) {
-    const row = db.prepare('SELECT value FROM meta WHERE key=?').get(key);
-    return row && JSON.parse(String(row.value));
-}
 export function put(db, key, value) {
     db.prepare('INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
         .run(key, JSON.stringify(value));
@@ -33,12 +31,12 @@ export function person(db, p) {
     return { sessionUuid: id.toLowerCase(), name: 'Person' };
 }
 export const token = (p, by, look) => digest(['shift-look-v1', p.projectId, by, look]);
-export const signedText = (t, choice, words = '', marks) => JSON.stringify(marks?.length ? [t, choice, words, marks] : [t, choice, words]);
-export function verified(p, by, look, choice, words, signature, marks) {
+export const signedText = (t, choice, words = '', marks, review) => JSON.stringify(review ? [t, choice, words, marks ?? [], review] : marks?.length ? [t, choice, words, marks] : [t, choice, words]);
+export function verified(p, by, look, choice, words, signature, marks, review) {
     check(signature, 'SIGNATURE_REQUIRED');
     const key = createPublicKey({ type: 'spki', format: 'der', key: Buffer.from(by.publicKey, 'base64url') });
     check(key.asymmetricKeyType === 'ed25519' && /^[A-Za-z0-9_-]{86}$/.test(signature) &&
-        verify(null, Buffer.from(signedText(token(p, by, look), choice, words, marks)), key, Buffer.from(signature, 'base64url')), 'SIGNATURE_WRONG');
+        verify(null, Buffer.from(signedText(token(p, by, look), choice, words, marks, review)), key, Buffer.from(signature, 'base64url')), 'SIGNATURE_WRONG');
 }
 // Optional. After this every answer in the project needs the key file.
 export function createKey(p, file, ctx) {

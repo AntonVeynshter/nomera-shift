@@ -13,7 +13,8 @@ import { editedPaths, editing } from './look-honest.mjs'
 import { meta, put } from './look-key.mjs'
 import { hand } from './look-rules.mjs'
 import { linked } from './look-cli.mjs'
-import { advice, cards, clip, messages, spoken, stayAlive } from './look.mjs'
+import { advice, cards, clip, currentAnswer, messages, spoken, stayAlive } from './look.mjs'
+import { closedFor, endState } from './look-notices.mjs'
 import { giveBack, things, use } from './look-turns.mjs'
 import { allQueues, describe, iso, mine } from './queue-state.mjs'
 
@@ -60,15 +61,31 @@ function comesBack(p: Profile, me: Actor, ctx: object) {
 }
 // Answers this session has not heard about yet. Each one is told once, the others wait when there is no room.
 function news(p: Profile, me: Actor, ctx: object, room: number) {
-  const fresh = (db: DB) => cards(db).filter(c => c.answer && c.by.sessionUuid.toLowerCase() === me.sessionUuid && !meta(db, 'shift.look.told.' + c.look))
+  const fresh = (db: DB) => {
+    const ended = closedFor(db, me).filter(x => !meta(db, x.key)).map(({ key, notice }) =>
+      ({ key, text: 'The person closed “' + clip(notice.title, 180) + '” (task ' + notice.task + '). Stop working on it.' }))
+    const replies = cards(db).flatMap(c => {
+      if (!c.answer || c.replaced || c.by.sessionUuid.toLowerCase() !== me.sessionUuid.toLowerCase()) return []
+      const key = 'shift.look.told.' + c.look + (c.reopened ? '.' + c.reopened.at : '')
+      if (meta(db, key) || endState(db, c.task)) return []
+      const answer = currentAnswer(c)!
+      // A newer attempt has already acted on this request.
+      if (answer.choice === 'return' && meta(db, 'shift.look.latest.' + c.task) !== c.look) return []
+      // Somebody else has taken it over.
+      const holder = answer.choice === 'return' && db.prepare("SELECT json_extract(metadata_json,'$.assignment.holder.sessionUuid') AS id FROM task_meta WHERE task_id=?").get(c.task)?.id
+      if (holder && String(holder).toLowerCase() !== me.sessionUuid.toLowerCase()) return []
+      const text = answer.choice === 'accept' ? 'The person accepted “' + clip(c.title, 300) + '”.'
+        : 'The person sent back “' + clip(c.title, 300) + '”: “' + clip(spoken(answer), Math.max(200, room - 500)) + '”. Call shift_look with action next to continue it.'
+      return [{ key, text }]
+    })
+    return [...ended, ...replies]
+  }
   if (!coordinate(p, false, ctx, db => fresh(db).length)) return []
   return coordinate(p, true, ctx, db => {
     const said: string[] = []
-    for (const c of fresh(db)) {
-      const text = c.answer!.choice === 'accept' ? 'The person accepted “' + clip(c.title, 300) + '”.'
-        : 'The person sent back “' + clip(c.title, 300) + '”: “' + clip(spoken(c.answer!), Math.max(200, room - 500)) + '”. Call shift_look with action next to continue it.'
+    for (const { key, text } of fresh(db)) {
       if (said.length && bytes([...said, text]) > room) break
-      put(db, 'shift.look.told.' + c.look, 1)
+      put(db, key, 1)
       said.push(text)
     }
     return said
@@ -89,7 +106,7 @@ function inLine(p: Profile, me: Actor, ctx: object, offered = false) {
 }
 const waiting = "SELECT title FROM task_meta WHERE state='open' AND json_extract(metadata_json,'$.assignment') IS NULL AND json_extract(metadata_json,'$.blocker') IS NULL"
 function opening(p: Profile, me: Actor, ctx: object, room: number) {
-  const own = coordinate(p, false, ctx, db => advice(db, me)), said = heardNow(p, me, ctx, Math.floor(room / 3))
+  const said = heardNow(p, me, ctx, Math.floor(room / 3)), own = coordinate(p, false, ctx, (db, now) => advice(db, me, now))
   const lines = ['Shift: a person follows this project on a page, and other agents may work here too. You are ' + me.name + '.']
   if (own?.why === 'continue') lines.push('You are in the middle of “' + clip(own.title, 300) + '” (task ' + own.task + ').')
   else {
@@ -147,7 +164,7 @@ export function react(client: Client, p: Profile, me: Actor, { event, again, rea
   if (event === 'Stop') {
     giveBack(p, me, ctx, undefined, true)
     if (again) return
-    const said = heardNow(p, me, ctx, room - 100).filter(s => !s.startsWith('The person accepted'))
+    const said = heardNow(p, me, ctx, room - 100).filter(s => !s.startsWith('The person accepted') && !s.startsWith('The person closed'))
     return said.length ? { decision: 'block', reason: said.join('\n') } : undefined
   }
   if (event !== 'PreToolUse') return
@@ -164,26 +181,27 @@ export function react(client: Client, p: Profile, me: Actor, { event, again, rea
         thing + ', checked true.'
       : (turn.person ? 'The person is using the ' + thing + ' now. ' : 'The ' + thing + ' is busy: ' + turn.holder.name + (turn.since ? ' since ' + clock(turn.since) : '') +
           (turn.renewed && turn.latest ? ', extended, until ' + clock(new Date(turn.latest).toISOString()) + ' at the latest' : '') + '. ') +
-        place + ' Do other work and try again later. Your place is kept. If you leave and return later, call shift_look with action turn, name ' +
+        place + ' Do other work and try again later. Your place is kept. If this same session leaves and returns later, call shift_look with action turn, name ' +
           thing + ' and back in minutes. Do not start it another way.')
   } catch { return unsure(client, 'Shift could not check whether the ' + thing + ' is free.') }
 }
 
 const about = 'Work with the person of this project. next: get your task or what was sent back. submit: show a result, {title or task, before, after} with paths of pictures or videos inside the project, taken from the same place after everything has loaded. For a sound or another change nobody can see pass unseen. ' +
-  'note: {task, text}, ask true for a question to the person. turn: {name} before using something shared such as the editor, done true afterwards. list and show read submissions. rules: what the person wants every time. Only the person accepts.'
+  'note: {task, text}, ask true for a question to the person. turn: {name} before using something shared such as the editor, done true afterwards. send imports pictures with the same fields as submit, including an explicit outside file. answers reads your replies, closures and open wishes. doing reports {text, task?, machine?}. suggest {task, reason} proposes closing a task. Only the person can close it. list and show read your submissions. rules: what the person wants every time. Only the person accepts.'
 const text = (description: string) => ({ type: 'string', description })
 export const tool = {
   name: 'shift_look', description: about,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: { type: 'object' as const, additionalProperties: false, required: ['action'], properties: {
     action: { type: 'string', enum: [...agentActions] },
+    points: { type: 'array', minItems: 1, maxItems: 6, uniqueItems: true, items: { type: 'string', maxLength: 200 }, description: 'Parts for the person to review separately' },
     task: text('Task id from next'), title: text('What changed, one sentence'),
     before: text('Picture or video before the change'), after: text('Picture or video after the change'),
     place: text('Where in the game or app, always the same words for the same place'), build: text('Build or version'), note: text('One extra sentence for the person'),
     unseen: text('Only if the change cannot be seen: what changed and how to notice it'),
-    text: text('Progress or question for note'), ask: { type: 'boolean' }, new: { type: 'boolean', description: 'Separate work while you hold a task' },
-    look: text('Submission id for show'), all: { type: 'boolean' }, name: text('Shared thing for turn'), reason: text('Why you need it'),
-    done: { type: 'boolean' }, checked: { type: 'boolean' }, back: { type: 'integer', minimum: 1, maximum: 1440, description: 'For turn: minutes until you return, if you leave now' }, offset: { type: 'integer', minimum: 0 }, snapshot: { type: 'string' }, session: { type: 'string', description: 'Leave empty' },
+    machine: text('Computer used for this work'), text: text('Status for doing, or progress or question for note'), ask: { type: 'boolean' }, new: { type: 'boolean', description: 'Separate work while you hold a task' },
+    look: text('Submission id for show'), all: { type: 'boolean' }, name: text('Shared thing for turn'), reason: text('Why the task seems resolved for suggest, or why you need a turn'),
+    done: { type: 'boolean' }, checked: { type: 'boolean' }, back: { type: 'integer', minimum: 1, maximum: 1440, description: 'For turn: minutes until this same session returns, if you leave now' }, offset: { type: 'integer', minimum: 0 }, snapshot: { type: 'string' }, session: { type: 'string', description: 'Leave empty' },
   } },
 }
 

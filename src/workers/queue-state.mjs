@@ -39,11 +39,23 @@ export function waited(db, entry, at) {
 }
 const keepAway = 2 * 86400000;
 export const front = (q) => (q.offer !== null && q.line.find(e => e.ticket === q.to)) || q.line.find(e => !e.away);
-// Nobody has an exclusive offer now: whoever asks first gets it.
-export const openTo = (q, a) => !q.owner && (q.offer === null || mine(front(q), a));
+// Keep explicit reservations and native task claims on the same admission rule.
+// Joining the line and immediately asking again must not bypass existing waiters.
+function offeredTo(q, id) {
+    if (q.offer === null)
+        return true;
+    if (!id)
+        return false;
+    if (session(front(q)?.actor) === id)
+        return true;
+    const tickets = q.waitingTickets;
+    return !!tickets && q.line.some(e => !e.away && session(e.actor) === id && tickets.includes(e.ticket));
+}
+export const openTo = (q, a) => !q.owner && offeredTo(q, session(a));
 // The next announced return among these places.
 export const booked = (line) => line.reduce((a, e) => e.back && !(a && a.back <= e.back) ? e : a, undefined);
 function offerNext(q, from, freed = from) {
+    delete q.waitingTickets;
     q.offer = null;
     const first = front(q);
     q.to = first?.ticket;
@@ -66,8 +78,16 @@ export function returning(entry, now = 0, back) {
 export function leave(q, entry, at) {
     const offered = q.offer !== null && front(q) === entry;
     q.line.splice(q.line.indexOf(entry), 1);
-    if (offered)
-        offerNext(q, at);
+    if (offered) {
+        const tickets = q.waitingTickets;
+        const next = tickets && q.line.find(e => !e.away && tickets.includes(e.ticket));
+        if (next) {
+            q.to = next.ticket;
+            q.offer = at + q.offerMs;
+        }
+        else
+            offerNext(q, at);
+    }
 }
 export function occupy(q, entry, from, leaseMs, maxMs) {
     const { away, missed, back, due, ...rest } = entry, at = q.line.indexOf(entry);
@@ -78,6 +98,7 @@ export function occupy(q, entry, from, leaseMs, maxMs) {
     q.offer = null;
     delete q.to;
     delete q.passed;
+    delete q.waitingTickets;
     q.owner = { ...rest, from, until: Math.min(from + leaseMs, limit), limit };
 }
 // Longer, but never beyond the limit that was named at the first moment. False when nothing is left to add.
@@ -133,6 +154,7 @@ export function loadQueue(db, name, at, offerMs) {
             q.owner = actual;
             q.offer = null;
             delete q.passed;
+            delete q.waitingTickets;
         }
         q.nativeRevision = revision;
     }
@@ -166,9 +188,10 @@ function pass(q, at) {
             delete e.back;
             delete e.away;
         }
+    // A booked return at the head of the line still has its own promised time.
+    if (q.waitingTickets && q.line.find(e => !e.away)?.due)
+        offerNext(q, start, freed);
     for (;;) {
-        // After one missed turn a free resource stands open for everybody in line, so it does not idle
-        // through one window after another. An uninspected one is still offered strictly in order.
         if (q.offer === null) {
             if (q.passed && !q.owner && !front(q)?.due)
                 return;
@@ -183,6 +206,12 @@ function pass(q, at) {
             return;
         start = freed = q.offer;
         q.offer = null;
+        delete q.to;
+        if (q.waitingTickets) {
+            // No response from the whole group. Do not spend one window per silent ticket.
+            delete q.waitingTickets;
+            return;
+        }
         q.passed = true;
         first.away = start;
         delete first.due;
@@ -193,6 +222,17 @@ function pass(q, at) {
         }
         else
             first.missed = true;
+        if (!q.owner && !front(q)?.due) {
+            // Use the deadline, never the reader's clock, so polling cannot prolong the offer.
+            // Inspection of an expired owner stays strictly one person at a time.
+            const tickets = q.line.filter(e => !e.away).map(e => e.ticket);
+            if (tickets.length && at < start + q.offerMs) {
+                q.waitingTickets = tickets;
+                q.to = tickets[0];
+                q.offer = start + q.offerMs;
+            }
+            return;
+        }
     }
 }
 export function describe(q, actor, now) {
@@ -248,7 +288,7 @@ function permits(q, sessionId, at) {
         return false;
     if (q.owner)
         return !q.owner.task && session(q.owner.actor) === sessionId;
-    return q.offer === null || session(front(q)?.actor) === sessionId;
+    return offeredTo(q, sessionId);
 }
 export function queueBlocks(db, name, actor, task, at) {
     const q = stored(db, name);
@@ -288,6 +328,7 @@ export function nativeQueueChange(db, name, taskId, revision, clock, fail) {
         if (!stale) {
             q.offer = null;
             delete q.passed;
+            delete q.waitingTickets;
         }
     }
     else if (q.owner?.task) {

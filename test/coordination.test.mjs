@@ -6,3 +6,5 @@ import './workers/session.mts';
 import './workers/cleanup.mts';
 import './workers/project-link.mts';
 import './workers/link-isolation.mts';
+import './workers/detail-reader.mts';
+import './workers/queue-fairness.mts';

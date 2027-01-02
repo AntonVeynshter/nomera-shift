@@ -6,15 +6,13 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { check, digest, type Actor, type DB, type Profile } from './core.mjs'
 import { coordinate } from './coordination.mjs'
 import { inside } from './look-media.mjs'
+import { meta } from './look-access.mjs'
+export { humanIds, meta } from './look-access.mjs'
 
 export type Signer = { ownerId: string; publicKey: string; revision: number }
 export type Choice = 'accept' | 'return'
 const keyName = 'shift.look.signer', humanName = 'shift.look.human'
 
-export function meta<T>(db: DB, key: string): T | undefined {
-  const row = db.prepare('SELECT value FROM meta WHERE key=?').get(key)
-  return row && JSON.parse(String(row.value)) as T
-}
 export function put(db: DB, key: string, value: unknown) {
   db.prepare('INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
     .run(key, JSON.stringify(value))
@@ -38,14 +36,15 @@ export function person(db: DB, p: Profile): Actor {
 }
 
 export const token = (p: Profile, by: Signer, look: string) => digest(['shift-look-v1', p.projectId, by, look])
-export const signedText = (t: string, choice: Choice, words = '', marks?: object[]) =>
-  JSON.stringify(marks?.length ? [t, choice, words, marks] : [t, choice, words])
+type Decision = Choice | 'reopen' | 'close' | 'restore' | 'derive' | 'rule' | 'unrule' | 'dismiss'
+export const signedText = (t: string, choice: Decision, words = '', marks?: object[], review?: object) =>
+  JSON.stringify(review ? [t, choice, words, marks ?? [], review] : marks?.length ? [t, choice, words, marks] : [t, choice, words])
 
-export function verified(p: Profile, by: Signer, look: string, choice: Choice, words: string | undefined, signature?: string, marks?: object[]) {
+export function verified(p: Profile, by: Signer, look: string, choice: Decision, words: string | undefined, signature?: string, marks?: object[], review?: object) {
   check(signature, 'SIGNATURE_REQUIRED')
   const key = createPublicKey({ type: 'spki', format: 'der', key: Buffer.from(by.publicKey, 'base64url') })
   check(key.asymmetricKeyType === 'ed25519' && /^[A-Za-z0-9_-]{86}$/.test(signature) &&
-    verify(null, Buffer.from(signedText(token(p, by, look), choice, words, marks)), key, Buffer.from(signature, 'base64url')),
+    verify(null, Buffer.from(signedText(token(p, by, look), choice, words, marks, review)), key, Buffer.from(signature, 'base64url')),
   'SIGNATURE_WRONG')
 }
 
